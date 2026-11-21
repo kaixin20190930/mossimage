@@ -5,8 +5,8 @@ import { EditorialPage } from '@/components/editorial-page';
 import { contentLastModified } from '@/lib/content-dates';
 import { breadcrumbStructuredData, JsonLd } from '@/lib/structured-data';
 
-const title = 'MOSSImageHFLoader — Install the MOSS-Image ComfyUI Node';
-const description = 'Learn what MOSSImageHFLoader does, install the optional HF-directory plugin, point it at a complete MOSS-Image model directory, and fix common loading errors.';
+const title = 'MOSSImageHFLoader — Install, Folders & Fixes';
+const description = 'Install MOSSImageHFLoader and fix model_path errors. Native templates need ComfyUI 0.42.0+ for text-to-image or 0.43.0+ for Image Edit and Color/Depth.';
 const canonical = 'https://mossimage.run/comfyui/mossimagehfloader/';
 const modifiedDate = contentLastModified['comfyui/mossimagehfloader'];
 const faqItems = [
@@ -83,7 +83,7 @@ export default function MossImageHfLoaderPage() {
       intro="MOSSImageHFLoader is the optional ComfyUI node for loading MOSS-Image from a complete local Hugging Face Diffusers directory. New installations can usually use native ComfyUI support instead."
       sections={sections}
       bottomLink={{ href: '/workflows/', label: 'Download matching workflows' }}
-      publishedDate="October 26, 2026 · Updated November 7, 2026"
+      publishedDate="October 26, 2026 · Updated November 22, 2026"
     >
       <section id="what-it-does">
         <h2>What MOSSImageHFLoader does</h2>
@@ -100,6 +100,7 @@ export default function MossImageHfLoaderPage() {
         <h2>Choose native ComfyUI or the HF loader</h2>
         <div className="comparison-table-wrap"><table><thead><tr><th></th><th>Native ComfyUI</th><th>MOSSImageHFLoader</th></tr></thead><tbody><tr><th>Status</th><td>Recommended for new installations</td><td>Optional; useful for plugin workflows</td></tr><tr><th>Model format</th><td>Separate ComfyUI-format model files</td><td>Complete Hugging Face Diffusers directory</td></tr><tr><th>Loading nodes</th><td>Native diffusion model, CLIP, and VAE loaders</td><td>One MOSSImageHFLoader node</td></tr><tr><th>Workflow source</th><td>Comfy-Org native template</td><td>OpenMOSS plugin workflow</td></tr></tbody></table></div>
         <p>The two workflow types use different sampling graphs and timestep multipliers. Do not convert one by replacing only its loader. If you are starting fresh, follow the <Link href="/guide/local-deploy/">native installation path</Link>.</p>
+        <p><strong>Native templates, not a universal plugin minimum:</strong> official text-to-image templates need <strong>ComfyUI 0.42.0+</strong>, while Image Edit and Color/Depth Control templates need <strong>0.43.0+</strong>. If <strong>Text Encode MOSS-Image Edit</strong> is missing on 0.42, update ComfyUI; installing MOSSImageHFLoader does not supply that native node.</p>
       </section>
 
       <section id="install">
@@ -141,6 +142,7 @@ export default function MossImageHfLoaderPage() {
       <section className="sources">
         <h2>Official sources</h2>
         <p>Node behavior and installation steps checked October 26, 2026.</p>
+        <a href="https://docs.comfy.org/tutorials/image/moss-image/moss-image" target="_blank" rel="noreferrer">Native template versions (checked November 22, 2026)</a>
         <a href="https://github.com/OpenMOSS/MOSS-Image/blob/main/comfyui/README.md" target="_blank" rel="noreferrer">OpenMOSS ComfyUI guide</a>
         <a href="https://github.com/OpenMOSS/MOSS-Image/blob/main/comfyui/install.py" target="_blank" rel="noreferrer">Official install script</a>
         <a href="https://github.com/OpenMOSS/MOSS-Image/blob/main/comfyui/moss-image/nodes.py" target="_blank" rel="noreferrer">MOSSImageHFLoader source</a>

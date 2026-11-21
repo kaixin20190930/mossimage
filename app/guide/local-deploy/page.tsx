@@ -62,7 +62,7 @@ export default function LocalDeployPage() {
       intro="Run MOSS-Image on your own hardware. Choose native ComfyUI support for a new setup, or use the optional HF-directory plugin when you need to load a complete local Diffusers model directory."
       sections={sections}
       bottomLink={{ href: '/comfyui/', label: 'ComfyUI setup overview' }}
-      publishedDate="October 26, 2026 · Updated November 13, 2026"
+      publishedDate="October 26, 2026 · Updated November 22, 2026"
     >
       <section id="choose">
         <h2>Choose one installation path</h2>
@@ -74,7 +74,8 @@ export default function LocalDeployPage() {
 
       <section id="native">
         <h2>Native ComfyUI is the recommended path</h2>
-        <p>MOSS-Image support was merged into ComfyUI on October 16, 2026. Use a current build containing commit <code>e087d8f6</code> or later and install the dependencies from that build. The official OpenMOSS guide notes that release <code>v0.41.3</code> does not contain this support.</p>
+        <p>The four official text-to-image templates require <strong>ComfyUI 0.42.0+</strong>. <strong>Image Edit and Color/Depth Control require 0.43.0+</strong>. Use a current build and install its matching dependencies. Updating only to 0.42 is not sufficient for the edit templates or their <strong>Text Encode MOSS-Image Edit</strong> node.</p>
+        <p>These are native-template requirements, not a shared version minimum for every optional HF-directory plugin. Keep your loader and complete workflow matched.</p>
         <h3>Place the model components</h3>
         <p>Download matching components from the <a href="https://huggingface.co/Comfy-Org/MOSS-Image" target="_blank" rel="noreferrer">Comfy-Org MOSS-Image repository</a>.</p>
         <div className="comparison-table-wrap"><table><thead><tr><th>Component</th><th>Folder</th></tr></thead><tbody><tr><th>Diffusion model</th><td><code>ComfyUI/models/diffusion_models/</code></td></tr><tr><th>Text encoder</th><td><code>ComfyUI/models/text_encoders/</code></td></tr><tr><th>VAE</th><td><code>ComfyUI/models/vae/</code></td></tr></tbody></table></div>
@@ -131,6 +132,7 @@ python comfyui/install.py --comfy-root /path/to/ComfyUI`}</code></pre></div>
       <section className="sources">
         <h2>Official sources</h2>
         <p>Installation details checked October 26, 2026.</p>
+        <a href="https://docs.comfy.org/tutorials/image/moss-image/moss-image" target="_blank" rel="noreferrer">Native templates and version requirements (checked November 22, 2026)</a>
         <a href="https://github.com/OpenMOSS/MOSS-Image/blob/main/comfyui/README.md" target="_blank" rel="noreferrer">OpenMOSS ComfyUI guide</a>
         <a href="https://github.com/OpenMOSS/MOSS-Image/blob/main/comfyui/install.py" target="_blank" rel="noreferrer">Official plugin installer</a>
         <a href="https://huggingface.co/Comfy-Org/MOSS-Image" target="_blank" rel="noreferrer">ComfyUI-format model files</a>

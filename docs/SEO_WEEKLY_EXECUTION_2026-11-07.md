@@ -68,3 +68,38 @@ Observation plan (GSC report dates, not converted Beijing calendar days): freeze
 | New-page discovery | Each new URL separately: impressions and first impression date; if none, inspect index status, last crawl, selected canonical and internal discovery before suggesting another content change. |
 
 Treat all numbers as targets, not promised outcomes. Historical redirected-URL impressions need not instantly vanish. This release does not create or change a scheduled automation; the dates above are the measurement protocol, not a claim that a reminder was scheduled.
+
+## November 22 control-LoRA follow-up
+
+### Verified scope and corrections
+
+The supplied November 11–19 GSC figures (58 clicks / 1,960 impressions; loader page 2 clicks; troubleshooting 5 clicks; edit no clicks) are reference data from the user, not a fresh authenticated GSC read. Nine-day totals must not be described as seven-day baselines. Query positions and a small two-day sample do not establish why clicks changed.
+
+Production checks on November 22 Beijing time found `/guide/control-lora/` returning 404 and `/guide/base-vs-sft/` already returning a permanent 308 to `/compare/base-vs-sft/`. Retain that destination and existing links; there is no outstanding Base/SFT redirect implementation, and no reason to change 308 to 301 for appearance.
+
+Implemented content scope:
+
+- Three setup pages distinguish official native text-to-image templates (0.42.0+) from Image Edit / Color-Depth templates (0.43.0+). Do not present these as a universal HFLoader plugin minimum. Loader search copy emphasizes install, folders, and fixes without changing its actual loading behavior.
+- Publish the only new page, `/guide/control-lora/`, covering all seven thedeoxen repositories, map appearance and preprocessors, exact filenames/folders, SFT components, both ai-toolkit encode branches, and the authors' 30-step / CFG 4 / Euler-simple recipe. Approximate 5.4 GB and 7.3 GB download sizes were checked using the Comfy-Org tree API; they are not VRAM measurements. Distinguish the official MoGe/color-depth workflow from community edit-conditioning adapters.
+- Add five short troubleshooting sections: saved-image blur versus previews, valid resolution, checkpoint-specific CFG, matching sampler/scheduler, and inspecting prompt expansion. Failure symptoms suggest checks; they do not identify a unique cause without logs.
+- Explain control-as-edit conditioning on the edit page without conflating ai-toolkit and chinoll formats. Add contextual links from ComfyUI, Turbo, training, and Edit, plus guide-directory and sitemap discovery. Training anchor says “control LoRA workflows,” not “train your own control LoRA,” because the destination does not teach a verified training recipe.
+- Do not publish a guaranteed 12 GB requirement, universal INT8/Turbo incompatibility, or an unsupported two-control strength-0.6 recipe. No inference benchmark is claimed. No prompt-page, provider, billing, generator behavior, or Base/SFT redirect changes.
+
+Primary references checked November 22: the seven `https://huggingface.co/thedeoxen/MOSS-Image-<map>-control-lora` model cards; `https://docs.comfy.org/tutorials/image/moss-image/moss-image`; OpenMOSS `USERGUIDE.md`; Comfy-Org model-file tree.
+
+Minimal validation: 11 content tests passed; web/Worker type checks passed; static export generated 60 pages. Exported HTML checks cover the new page's self-canonical, single H1, seven repository links, valid JSON-LD, contextual discovery links, setup version text, five troubleshooting sections, and sitemap inclusion. No GPU generation, provider requests, or training tests were run. React review kept the changes in static server-rendered content with no new client dependencies or state. Policy dates remain unchanged: adding a guide-directory card in the shared catch-all source does not constitute a privacy/terms content update.
+
+### Observation protocol (not a new scheduled automation)
+
+Preserve the existing November 29 review and its four November 19-release metrics. This follow-up does not silently replace that automation. Mark November 22 as an additional edit/training/Turbo release in that review; changes inside the November 20–26 window prevent clean attribution to the earlier release alone.
+
+For this follow-up, use complete GSC report dates November 23–29, compared with November 15–21. Read on or after December 2 Beijing time only when final data through November 29 is available; otherwise defer. Use the same property, Web search, country/device scope, exact canonical page URLs, and final-data status in both windows. Retain the supplied nine-day figures only as context. Record latest final date and sync timestamp; missing data is unavailable, not zero.
+
+| Requested metric | Seven-day read and target |
+| --- | --- |
+| Loader clicks | Exact `/comfyui/mossimagehfloader/` page, all queries; target ≥4. Report `mossimagehfloader` query separately, not added to page clicks. |
+| Control discovery | Exact `/guide/control-lora/`: ≥1 impression, first impression date, queries, clicks. If none, inspect index verdict/coverage, last crawl and Google-selected canonical before changing content. |
+| Troubleshooting clicks | Exact `/troubleshooting/`, all queries; target ≥8, alongside impressions, CTR and average position. |
+| Edit traction | Exact `/moss-image-edit/`, first click and its date; show impressions and query breakdown. Low exposure with zero clicks is inconclusive, not proof of technical failure. |
+
+These are review targets, not promised ranking or traffic outcomes. No automatic request-indexing, code edits, or deployment is authorized by this read-only observation protocol. Keep normal or incomplete-data observations quiet; notify only for a technical anomaly or required access/user action.

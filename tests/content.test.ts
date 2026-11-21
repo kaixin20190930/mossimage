@@ -79,6 +79,7 @@ test('sitemap excludes private account routes',()=>{
  assert.ok(urls.includes('https://mossimage.run/guide/settings/'));
  assert.ok(urls.includes('https://mossimage.run/guide/prompt-enhancer/'));
  assert.ok(urls.includes('https://mossimage.run/guide/lora-training/'));
+ assert.ok(urls.includes('https://mossimage.run/guide/control-lora/'));
  assert.ok(!urls.includes('https://mossimage.run/blog/json-layout-ai-image-generator-guide/'));
  assert.ok(urls.includes('https://mossimage.run/guide/turbo-lora/'));
  assert.ok(urls.includes('https://mossimage.run/guide/base-guide/'));
@@ -147,6 +148,21 @@ test('image editing guide states the hosted product boundary',()=>{
   assert.match(page,/Do not mix the two loading paths/);
  }
  assert.doesNotMatch(source,/pixel-exact/);
+});
+
+test('control guide and discovery links preserve workflow boundaries',()=>{
+ const source=readFileSync(resolve('app/guide/control-lora/page.tsx'),'utf8');
+ for(const id of ['pose','canny','depth','normal','lineart','scribble','segmentation']) assert.match(source,new RegExp(`id: '${id}'`));
+ assert.match(source,/ai-toolkit<\/code> on both positive and negative encode nodes/);
+ assert.match(source,/30 steps, CFG 4, Euler/);
+ assert.match(source,/models\/loras\//);
+ assert.match(source,/No GPU inference, VRAM benchmark/);
+ for(const file of ['app/comfyui/page.tsx','app/guide/turbo-lora/page.tsx','app/guide/lora-training/page.tsx','app/moss-image-edit/page.tsx']) assert.match(readFileSync(resolve(file),'utf8'),/href="\/guide\/control-lora\/"/);
+ for(const file of ['app/comfyui/page.tsx','app/comfyui/mossimagehfloader/page.tsx','app/guide/local-deploy/page.tsx']) {
+  const page=readFileSync(resolve(file),'utf8');
+  assert.match(page,/0\.42\.0\+/);
+  assert.match(page,/0\.43\.0\+/);
+ }
 });
 
 test('blog keeps six source-backed records and indexes only canonical destinations',()=>{

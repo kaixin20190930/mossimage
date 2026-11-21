@@ -23,6 +23,7 @@ const sections = [
   { id: 'native-comfyui', title: 'Native ComfyUI support' },
   { id: 'ostris', title: 'Ostris edit nodes' },
   { id: 'choose', title: 'Choose an editing path' },
+  { id: 'control-lora', title: 'Control LoRAs use edit conditioning' },
   { id: 'layout', title: 'The JSON layout alternative' },
   { id: 'limitations', title: 'Limits and dedicated tools' },
 ] as const;
@@ -37,7 +38,7 @@ export default function MossImageEditPage() {
         headline: 'Can MOSS-Image Edit Images?',
         description,
         datePublished: '2026-10-27',
-        dateModified: '2026-11-19',
+        dateModified: '2026-11-22',
         mainEntityOfPage: canonical,
         author: { '@type': 'Organization', name: 'Moxion Labs LLC', url: 'https://mossimage.run/' },
         publisher: { '@id': 'https://mossimage.run/#organization' },
@@ -58,7 +59,7 @@ export default function MossImageEditPage() {
       intro="MOSS-Image Base and SFT are text-to-image checkpoints, but community Edit LoRAs and current ComfyUI support can add reference-image editing. This guide separates those local workflows from the hosted studio's current capabilities."
       sections={sections}
       bottomLink={{ href: '/workflows/', label: 'Download ComfyUI workflows' }}
-      publishedDate="October 27, 2026 · Updated November 19, 2026"
+      publishedDate="October 27, 2026 · Updated November 22, 2026"
     >
       <section id="answer">
         <h2>The short answer</h2>
@@ -153,6 +154,12 @@ git clone https://github.com/ostris/ComfyUI-MOSS-Image-Ostris-Edit.git`}</code><
           <tr><th>Edit online without installing ComfyUI</th><td>Use a dedicated hosted image editor.</td><td>The mossimage.run studio does not currently accept image uploads.</td></tr>
         </tbody></table></div>
         <p>There are other community inpainting graphs and shared workflow packs, but their dependencies and claims change quickly. This page does not present an unverified Civitai or forum workflow as an official MOSS-Image feature.</p>
+      </section>
+
+      <section id="control-lora">
+        <h2>Control LoRAs are edit adapters too</h2>
+        <p>Thedeoxen&apos;s seven SFT control LoRAs use a pose, Canny, depth, normal, lineart, scribble, or segmentation map as the reference image. They use <strong>Text Encode MOSS-Image Edit</strong> with <code>edit_format=ai-toolkit</code> on both positive and negative branches, while the text describes the finished scene.</p>
+        <p>This is the same native node family as ai-toolkit editing, not a reason to reuse every Edit LoRA&apos;s format: chinoll-compatible patches use <code>Moss-Image-Edit</code>, not <code>ai-toolkit</code>. Use the selected control adapter&apos;s complete graph, SFT model, and preprocessor. Follow the <Link href="/guide/control-lora/">MOSS-Image control LoRA files and settings</Link> for all seven maps.</p>
       </section>
 
       <section id="layout">

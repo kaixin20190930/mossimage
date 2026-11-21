@@ -54,7 +54,7 @@ export default function ComfyUIPage() {
       intro="Choose native ComfyUI for a new installation, or MOSSImageHFLoader when a complete Diffusers repository is already on disk. Match the model files, loader, and workflow before you queue the first image."
       sections={sections}
       bottomLink={{ href: '/guide/', label: 'All setup guides' }}
-      publishedDate="October 23, 2026 · Updated November 7, 2026"
+      publishedDate="October 23, 2026 · Updated November 22, 2026"
     >
       <section id="choose">
         <h2>Choose native ComfyUI or MOSSImageHFLoader</h2>
@@ -68,7 +68,9 @@ export default function ComfyUIPage() {
 
       <section id="native">
         <h2>Native ComfyUI uses built-in loaders</h2>
+        <p><strong>Native template versions:</strong> the four text-to-image templates need <strong>ComfyUI 0.42.0+</strong>; Image Edit and Color/Depth Control templates need <strong>0.43.0+</strong>. A 0.42 installation can run text-to-image yet still lack <strong>Text Encode MOSS-Image Edit</strong>. Update before importing an edit template.</p>
         <p>Update to a current ComfyUI build that includes MOSS-Image support. Place the diffusion model in <code>models/diffusion_models/</code>, the text encoder in <code>models/text_encoders/</code>, and the VAE in <code>models/vae/</code>. Import the native workflow as a complete graph.</p>
+        <p>For <Link href="/guide/control-lora/">pose and canny control</Link>, use the selected community adapter&apos;s edit workflow and its matching preprocessor rather than adding a control map to a text-only graph.</p>
         <div className="related-links"><Link href="/guide/local-deploy/#native">Follow the native install</Link><Link href="/workflows/#download">Download the native SFT workflow</Link></div>
       </section>
 
@@ -98,6 +100,7 @@ export default function ComfyUIPage() {
       <section className="sources">
         <h2>Official sources</h2>
         <p>Setup and workflow behavior checked against the official sources on October 26, 2026.</p>
+        <a href="https://docs.comfy.org/tutorials/image/moss-image/moss-image" target="_blank" rel="noreferrer">Official template version requirements (checked November 22, 2026)</a>
         <a href="https://github.com/OpenMOSS/MOSS-Image/blob/main/comfyui/README.md" target="_blank" rel="noreferrer">OpenMOSS ComfyUI guide</a>
         <a href="https://huggingface.co/Comfy-Org/MOSS-Image" target="_blank" rel="noreferrer">ComfyUI-format model files</a>
       </section>
