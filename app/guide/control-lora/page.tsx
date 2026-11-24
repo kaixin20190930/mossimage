@@ -19,6 +19,7 @@ const controls = [
 ] as const;
 const sections = [
   { id: 'maps', title: 'All 7 maps and downloads' },
+  { id: 'map-details', title: 'Pose, canny, depth, segmentation' },
   { id: 'files', title: 'Files and folders' },
   { id: 'settings', title: 'Connect and configure' },
   { id: 'official-control', title: 'Official Color/Depth vs LoRA' },
@@ -40,19 +41,35 @@ export default function ControlLoraPage() {
       intro="Use a pose, edge, depth, normal, lineart, scribble, or segmentation map to guide MOSS-Image-SFT. These community adapters use edit conditioning: the map is the reference image, while your prompt describes the finished scene."
       sections={sections}
       bottomLink={{ href: '/moss-image-edit/', label: 'Compare reference-image editing paths' }}
-      publishedDate="November 22, 2026"
+      publishedDate="November 22, 2026 · Updated November 24, 2026"
     >
       <section id="maps">
         <h2>All 7 MOSS-Image control LoRAs</h2>
         <p>Thedeoxen publishes these Apache-2.0 adapters for SFT. Choose one map type first. Each repository below includes its weight and matching ComfyUI JSON; follow that model card, not the Hub&apos;s generic auto-generated ControlNet code snippet.</p>
         <div className="comparison-table-wrap"><table><thead><tr><th>Control and purpose</th><th>Input map</th><th>Preprocessor</th><th>Repository and weight</th></tr></thead><tbody>
-          {controls.map(control => <tr id={control.id} key={control.id}>
-            <th>{control.name}<br/><small>{control.use}</small></th>
+          {controls.map(control => <tr id={['pose', 'canny', 'depth', 'segmentation'].includes(control.id) ? `${control.id}-map` : control.id} key={control.id}>
+            <th>{['pose', 'canny', 'depth', 'segmentation'].includes(control.id) ? <a href={`#${control.id}`}>{control.name}</a> : control.name}<br/><small>{control.use}</small></th>
             <td>{control.map}</td><td>{control.preprocessor}</td>
             <td><a href={`https://huggingface.co/thedeoxen/MOSS-Image-${control.id}-control-lora`} target="_blank" rel="noreferrer">thedeoxen/MOSS-Image-{control.id}-control-lora</a><br/><code>moss_image_sft_{control.id}_control_lora.safetensors</code></td>
           </tr>)}
         </tbody></table></div>
         <p>Install the preprocessors required by the downloaded workflow through <a href="https://github.com/Fannovel16/comfyui_controlnet_aux" target="_blank" rel="noreferrer">comfyui_controlnet_aux</a>. Preview the map before sampling. Segmentation colors label regions; they do not specify the final image&apos;s colors.</p>
+      </section>
+
+      <section id="map-details">
+        <h2>Choose the control map for your task</h2>
+        <h3 id="pose">MOSS Image pose LoRA</h3>
+        <p>Use the MOSS Image pose LoRA when body position matters more than preserving the source photograph. Download <code>moss_image_sft_pose_control_lora.safetensors</code> into <code>ComfyUI/models/loras/</code> and import the author&apos;s pose workflow. This adapter targets SFT; compatibility with Base is not established here. Generate the reference with DWPose, enabling body, hands, and face, then inspect the colored skeleton on its black background.</p>
+        <p>Fix missing joints or overlapping people in the map before rewriting the prompt. Describe clothing, character, lighting, and surroundings in text rather than asking the model to reproduce the skeleton itself. Keep both edit encoders on <code>ai-toolkit</code> and begin with the shared settings below.</p>
+        <h3 id="canny">MOSS Image canny</h3>
+        <p>Choose MOSS Image canny control to retain outlines and framing while changing materials or style. Save <code>moss_image_sft_canny_control_lora.safetensors</code> in <code>ComfyUI/models/loras/</code> and use the Canny-specific SFT workflow. The author&apos;s starting preprocessor thresholds are low 100 and high 200. Preview thin white contours on black; an unprocessed photograph is not the same input.</p>
+        <p>A chair outline can guide shape while your prompt requests velvet, wood, or metal. If texture noise overwhelms the silhouette, inspect the edge map before changing inference settings. Use matching map/output aspect ratios and the shared edit recipe. Do not assume a standard text-to-image graph will consume the reference just because a LoRA node is present.</p>
+        <h3 id="depth">MOSS Image depth control</h3>
+        <p>MOSS Image depth control follows relative distance and scene layout rather than surface outlines alone. Put <code>moss_image_sft_depth_control_lora.safetensors</code> in <code>ComfyUI/models/loras/</code>, select SFT, and import the matching depth workflow. Prepare a grayscale reference with Depth Anything V2. Near objects should be lighter and distant areas darker; check polarity and obvious geometry errors in the preview.</p>
+        <p>Use text to specify the subject, materials, and lighting that the depth map cannot describe. Keep the map aligned with the output canvas and connect it through the edit encoder. This community adapter is not the official Color/Depth concat adapter: the two paths have different graphs. Restore the documented graph before investigating an ignored reference.</p>
+        <h3 id="segmentation">MOSS Image segmentation</h3>
+        <p>Use MOSS Image segmentation for broad region boundaries and composition. Download <code>moss_image_sft_segmentation_control_lora.safetensors</code> to <code>ComfyUI/models/loras/</code> and load its SFT edit workflow. UniFormer semantic segmentation produces the flat-color map expected by the author&apos;s example. Inspect it for large unlabeled black areas, missing objects, and incorrect region boundaries before sampling.</p>
+        <p>The region colors identify segments, not the colors you want in the final image. Explain what each part of the scene should become in your prompt, including its appearance and setting. Keep both edit branches on <code>ai-toolkit</code>. Start with one adapter and one map; this guide does not establish a multi-control stacking recipe or a guaranteed VRAM budget.</p>
       </section>
 
       <section id="files">

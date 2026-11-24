@@ -6,7 +6,7 @@ import { breadcrumbStructuredData, JsonLd } from '@/lib/structured-data';
 
 const canonical = 'https://mossimage.run/guide/settings/';
 const title = 'MOSS-Image Settings Guide — CFG, Steps, Scheduler & Fixes';
-const description = 'Fix noise, blur, and weak Base results in MOSS-Image. Compare CFG, steps, schedulers, loader paths, VAE behavior, Turbo settings, and FP16 options.';
+const description = 'MOSS-Image HF-directory baseline: CFG 3, Shift 5, 50 steps, Euler and sgm_uniform. Check native and Turbo workflow differences before copying settings.';
 export const metadata: Metadata = { title, description, alternates: { canonical: '/guide/settings/' }, openGraph: { ...defaultOpenGraphImage, title, description, url: '/guide/settings/', type: 'article' } };
 const sections = [
   { id: 'reference', title: 'Reference settings' },
@@ -19,14 +19,14 @@ const sections = [
 
 export default function SettingsGuidePage() {
   const data = { '@context': 'https://schema.org', '@graph': [
-    { '@type': 'TechArticle', '@id': `${canonical}#article`, headline: 'MOSS-Image settings', description, datePublished: '2026-10-27', dateModified: '2026-11-19', mainEntityOfPage: canonical, author: { '@type': 'Organization', name: 'Moxion Labs LLC' } },
+    { '@type': 'TechArticle', '@id': `${canonical}#article`, headline: 'MOSS-Image settings', description, datePublished: '2026-10-27', dateModified: '2026-11-24', mainEntityOfPage: canonical, author: { '@type': 'Organization', name: 'Moxion Labs LLC' } },
     breadcrumbStructuredData([{ name: 'MOSS-Image Generator', url: 'https://mossimage.run/' }, { name: 'Guides', url: 'https://mossimage.run/guide/' }, { name: 'Settings', url: canonical }]),
   ] };
   return <><JsonLd data={data}/><EditorialPage
     breadcrumbs={[{ label: 'MOSS-Image Generator', href: '/' }, { label: 'Guides', href: '/guide/' }, { label: 'Settings' }]}
     eyebrow="SETTINGS REFERENCE" title="MOSS-Image Settings: Get Clean Output"
     intro="Begin with a configuration published for the exact checkpoint and workflow you loaded. Then keep the seed fixed and change one variable at a time."
-    sections={sections} bottomLink={{ href: '/guide/', label: 'All guides' }} publishedDate="October 27, 2026 · Updated November 19, 2026">
+    sections={sections} bottomLink={{ href: '/guide/', label: 'All guides' }} publishedDate="October 27, 2026 · Updated November 24, 2026">
     <section id="reference"><h2>Known-good reference settings</h2>
       <div className="comparison-table-wrap"><table><thead><tr><th>Configuration</th><th>Steps / CFG</th><th>Sampler details</th><th>Use it for</th></tr></thead><tbody>
         <tr><th>Base standalone</th><td>At least 50; CFG 3 default, 3–6 recommended</td><td>Use the official user guide or matching pipeline defaults</td><td>Foundation-checkpoint evaluation and custom tuning</td></tr>

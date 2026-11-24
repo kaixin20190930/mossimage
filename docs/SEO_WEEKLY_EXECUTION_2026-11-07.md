@@ -93,6 +93,8 @@ Minimal validation: 11 content tests passed; web/Worker type checks passed; stat
 
 Preserve the existing November 29 review and its four November 19-release metrics. This follow-up does not silently replace that automation. Mark November 22 as an additional edit/training/Turbo release in that review; changes inside the November 20–26 window prevent clean attribution to the earlier release alone.
 
+Additional release boundary: the November 24 targeted follow-up below changes Control, troubleshooting, Settings search description and SD3 content. Both scheduled reviews must annotate this date; their fixed windows remain unchanged, but are mixed-release observations rather than isolated experiments.
+
 For this follow-up, use complete GSC report dates November 23–29, compared with November 15–21. Read on or after December 2 Beijing time only when final data through November 29 is available; otherwise defer. Use the same property, Web search, country/device scope, exact canonical page URLs, and final-data status in both windows. Retain the supplied nine-day figures only as context. Record latest final date and sync timestamp; missing data is unavailable, not zero.
 
 | Requested metric | Seven-day read and target |
@@ -103,3 +105,27 @@ For this follow-up, use complete GSC report dates November 23–29, compared wit
 | Edit traction | Exact `/moss-image-edit/`, first click and its date; show impressions and query breakdown. Low exposure with zero clicks is inconclusive, not proof of technical failure. |
 
 These are review targets, not promised ranking or traffic outcomes. No automatic request-indexing, code edits, or deployment is authorized by this read-only observation protocol. Keep normal or incomplete-data observations quiet; notify only for a technical anomaly or required access/user action.
+
+## November 24 targeted follow-up
+
+The user's latest request authorizes a narrow content follow-up to the earlier freeze, not ongoing development. On completion, resume the freeze. Pricing, upgrade UI, provider behavior and billing remain out of scope. The proposed monetization gate remains a full seven-day cohort with at least 30 successful users and at least 60% request-level success; neither a rolling 30-day visitor count nor resolved-only success establishes that gate.
+
+### Evidence and corrections
+
+- Authenticated analytics and the existing read-only summary endpoint were read on November 24. Successful GSC sync: `2026-11-24T02:17:40.744Z` (10:17 Beijing), latest final report date November 21. The user's November 11–22 query/page figures have not been independently re-fetched as final-data totals; do not label them independently verified or use missing November 22 as zero.
+- Latest URL Inspection snapshot: Control is `NEUTRAL / Discovered - currently not indexed`, with no last-crawl or Google-selected canonical field. This is discovery without a recorded crawl, not evidence of a crawl rejecting its headings. The new page was published November 22; available final data predates that release. Zero impressions therefore cannot diagnose missing keywords.
+- Among the 48 inspected URLs, four currently show that coverage state: `/guide/control-lora/`, `/guide/lora-training/`, `/guide/prompt-enhancer/`, `/image-editing-early-access/`. This is not a claim that those are the only unindexed URLs in the whole GSC property. Sitemap errors/warnings are zero; last download `2026-11-22T16:44:15.909Z` (November 23 00:44 Beijing).
+- Production `/guide/base-vs-sft/` remains a permanent **308**, not a newly implemented 301. No legacy destination was found in app/components/lib/public links; Turbo's stripe-fix link already targets compare. Preserve it. The supplied 124/129 summed filter impressions are not 100% coverage, and overlapping query filters are not a deduplicated family total.
+- Control already has contextual inbound links from ComfyUI, Turbo, Edit and training, plus its guide card and sitemap entry. Prompt already links to JSON, Turbo and Settings and has a system-prompt section and real prompt examples. Do not duplicate these or replace useful varied anchors merely to repeat an exact string.
+- One click in 77 impressions, or zero in eight, cannot establish intent mismatch. Unequal nested date windows do not establish an improvement or decline caused by a release. Neither H3s nor internal links promise a two-position gain or doubled traffic.
+
+### Implemented narrow scope
+
+1. Keep the seven-map navigation table and add four useful H3 explanations (pose, canny, depth, segmentation), with exact weight names, folder, SFT scope, preprocessor checks and common pitfalls. Move fragment targets to those details and keep IDs unique. No guaranteed 12 GB VRAM claim or word-repetition quota.
+2. Add one troubleshooting section separating queue/load, encode, sample and decode delays. Explain why quantization may save memory without speeding a particular runtime, and avoid invented timing benchmarks. Preserve the existing title and blur sections.
+3. Change Settings description only for search copy, preserving the title and parameter tables. Qualify CFG 3 / Shift 5 / 50 steps / Euler / sgm_uniform as the HF-directory baseline, not universal native/Turbo defaults. Synchronize visible/schema/sitemap content dates.
+4. Add an SD3 comparison H2 explaining distinct model families/pipelines and model-card license labels, linking the original publishers. Do not invent a pretraining lineage or imply adapters are interchangeable. Model cards checked November 24.
+
+Keep the November 29 and December 2 schedules and their fixed metrics unchanged. The user's additional targets (Control >=10 weekly impressions, comparison second click, troubleshooting >=3 weekly clicks and CTR >=2.5%, one prompt-guide variant in top5) are secondary observations, not replacements for the previously agreed targets (including troubleshooting >=8). A query family impression target needs a fixed filter and complete query/page data. Report first observable exposure separately from the >=10 threshold, label small samples inconclusive, and never treat discovery without a crawl as proof of a content defect. No new automation is created by this follow-up.
+
+Validation: 12 content tests and both TypeScript checks passed; the static build generated 60 pages. Changes remain static content, with stable map keys and unique fragment targets; the three map types without new H3 detail retain their existing fragments. No new client dependency, runtime feature, GPU test, paid generation, pricing/upgrade copy, or refund action was introduced.

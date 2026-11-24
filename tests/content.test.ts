@@ -165,6 +165,16 @@ test('control guide and discovery links preserve workflow boundaries',()=>{
  }
 });
 
+test('targeted follow-up adds map detail and stage-based troubleshooting without duplicate links',()=>{
+ const control=readFileSync(resolve('app/guide/control-lora/page.tsx'),'utf8');
+ for(const id of ['pose','canny','depth','segmentation']) assert.match(control,new RegExp(`<h3 id="${id}">MOSS Image`));
+ assert.match(readFileSync(resolve('app/troubleshooting/page.tsx'),'utf8'),/id="slow"/);
+ const settings=readFileSync(resolve('app/guide/settings/page.tsx'),'utf8');
+ assert.match(settings,/HF-directory baseline: CFG 3, Shift 5, 50 steps, Euler and sgm_uniform/);
+ const sd3=articles.find(page=>page.slug==='compare/sd3');
+ assert.ok(sd3?.sections.some(section=>section.title==='Is MOSS-Image Stable Diffusion?'));
+});
+
 test('blog keeps six source-backed records and indexes only canonical destinations',()=>{
  assert.equal(blogPosts.length,6);
  assert.equal(new Set(blogPosts.map(post=>post.slug)).size,6);
