@@ -22,3 +22,11 @@ Validation covers landing persistence, stable/expired/tampered cookies, task sou
 - The December 24 10:00 one-time review was updated to use the exact server `printableMenu` reporting window. It must not infer revenue from the client success-page event.
 - Production Stripe event subscription still requires a read-only check in the product-owning Stripe account. Local API credentials are test mode, and the CLI default account is a different product account, as already noted in STRIPE_AND_EMAIL_SETUP.md. No production key or webhook configuration was changed. Browser login reached a Google passkey verification step.
 - Before declaring production payment collection fully accepted, confirm the enabled destination is `https://mossimage.run/api/stripe/webhook/` and receives `checkout.session.completed`, `checkout.session.async_payment_succeeded`, and `charge.refunded`. Do not create another endpoint, reveal/rotate credentials, generate a new image or perform a real charge for this check.
+
+## Production subscription confirmed
+
+The pending subscription check above is resolved. In the live MossImage account `acct_1UTBppPWs6WruTx0`, destination `we_1UTYxDPWs6WruTx08GMJ04wY` was enabled at the correct production URL. Its original six subscriptions were charge.dispute.created, charge.refunded, checkout.session.completed, customer.subscription.deleted, customer.subscription.updated and invoice.paid.
+
+With explicit user authorization, only `checkout.session.async_payment_succeeded` was added. Save completed and the destination detail page showed all seven subscriptions. URL, name, description, event source, snapshot payload type and API version `2026-09-30.endive` were preserved. The signing secret was neither revealed nor rotated. No real payment, synthetic Stripe delivery, image generation, product-code change or deployment was performed during this subscription update.
+
+Continue the existing December 17–23 observation and December 24 10:00 review. This confirms saved subscription configuration; production delivery remains to be observed when genuine payment events occur.
