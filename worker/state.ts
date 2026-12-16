@@ -657,7 +657,8 @@ export class GenerationState extends DurableObject<Env> {
       }
 
       if (path === '/intent/deprecated') {
-        this.ctx.storage.sql.exec("UPDATE generation_intents SET outcome = 'provider_deprecated_review', failure_reason = 'endpoint_deprecated' WHERE provider_request_id = ? AND resolved_at IS NULL", String(input.requestId || ''));
+        const rejected = input.status === 422;
+        this.ctx.storage.sql.exec("UPDATE generation_intents SET outcome = ?, failure_reason = ? WHERE provider_request_id = ? AND resolved_at IS NULL", rejected ? 'provider_failed_review' : 'provider_deprecated_review', rejected ? 'provider_rejected_422' : 'endpoint_deprecated', String(input.requestId || ''));
         return { ok: true };
       }
 

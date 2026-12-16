@@ -65,8 +65,8 @@ export async function reconcileGenerationIntents(env: Env) {
       await stateCall(env, '/result', { requestId, result: { status: 'COMPLETED', image: archivedImage || image, seed: data.seed } });
       completed++;
     } catch (error) {
-      if (error && typeof error === 'object' && 'status' in error && error.status === 410) {
-        await stateCall(env, '/intent/deprecated', { requestId });
+      if (error && typeof error === 'object' && 'status' in error && (error.status === 410 || error.status === 422)) {
+        await stateCall(env, '/intent/deprecated', { requestId, status: error.status });
         console.error(JSON.stringify({ event: 'fal_endpoint_deprecated', requestId }));
         unresolved++;
         continue;

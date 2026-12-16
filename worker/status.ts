@@ -21,7 +21,7 @@ export async function status(request: Request, env: Env) {
     if (poll.cached) return reply(poll.cached);
     if (!poll.acquired) return reply({ status: 'IN_PROGRESS' });
     const stored = await stateCall<{ intent?: { outcome: string } }>(env, '/intent/provider-state', { requestId });
-    if (stored.intent?.outcome === 'provider_deprecated_review') {
+    if (stored.intent && ['provider_deprecated_review', 'provider_failed_review'].includes(stored.intent.outcome)) {
       await stateCall(env, '/release', { requestId });
       return reply({ code: 'generation_poll_uncertain', creditRestored: false, error: 'This earlier generation is awaiting support review. Its delivery and credit records will be checked together.' }, 502);
     }
@@ -80,8 +80,8 @@ export async function status(request: Request, env: Env) {
     await stateCall(env, '/result', { requestId, result: body });
     return reply(body);
   } catch (error) {
-    if (error && typeof error === 'object' && 'status' in error && error.status === 410) {
-      await stateCall(env, '/intent/deprecated', { requestId });
+    if (error && typeof error === 'object' && 'status' in error && (error.status === 410 || error.status === 422)) {
+      await stateCall(env, '/intent/deprecated', { requestId, status: error.status });
       await stateCall(env, '/release', { requestId });
       return reply({ code: 'generation_poll_uncertain', creditRestored: false, error: 'The previous generation provider is unavailable. This request is queued for support review. Your balance will be reconciled against its delivery record.' }, 502);
     }

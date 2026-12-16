@@ -38,8 +38,8 @@
   "vars": {
     "APP_ORIGIN": "https://mossimage.run",
     "GENERATION_ENABLED": "true",
-    "ACCEPT_NEW_GENERATIONS": "false",
-    "ACCEPT_NEW_CHECKOUTS": "false",
+    "ACCEPT_NEW_GENERATIONS": "true",
+    "ACCEPT_NEW_CHECKOUTS": "true",
     "GENERATION_PROVIDER": "moss",
     "MOSS_MODEL_ID": "moss-image-sft-1.0",
     "DAILY_PIXEL_LIMIT": "20000000",
