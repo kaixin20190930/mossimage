@@ -7,6 +7,11 @@ type Summary = {
   days: number;
   since: string;
   generatedAt: string;
+  printableMenu?: {
+    from: string; to: string; arrivals: number; visitors: number; submissions: number; accepted: number;
+    completed: number; failed: number; unresolved: number; checkoutOpens: number;
+    payments: Array<{ currency: string; orders: number; gross: number; refunded: number; net: number }>;
+  };
   totals: Metric[];
   daily: Array<Metric & { day: string }>;
   breakdowns: Array<Metric & { properties: Record<string, string> }>;
@@ -135,6 +140,18 @@ export function AnalyticsDashboard() {
     </div>
     {status && <div className="analytics-empty"><p>{status}</p>{status.startsWith('Sign in') && <button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in</button>}</div>}
     {data && <>
+      {data.printableMenu && <section className="analytics-funnel">
+        <h2>PrintableMenu poster funnel</h2>
+        <p className="analytics-note">{data.printableMenu.from} – {data.printableMenu.to}. Same-browser attribution lasts seven days from a tagged landing. Landing requests include reloads. Generations count eligible daily-specials submissions from the server, including pending jobs. Payments are initial Checkout orders confirmed paid by Stripe, grouped by currency. Client success-page events are excluded.</p>
+        <div>{[
+          ['Landing requests', data.printableMenu.arrivals], ['Referred browsers', data.printableMenu.visitors],
+          ['Eligible poster submissions', data.printableMenu.submissions], ['Accepted jobs', data.printableMenu.accepted],
+          ['Completed', data.printableMenu.completed], ['Confirmed failures', data.printableMenu.failed],
+          ['Unresolved', data.printableMenu.unresolved], ['Checkout sessions created', data.printableMenu.checkoutOpens],
+        ].map(([label, count]) => <article key={label}><span>{label}</span><strong>{count}</strong></article>)}</div>
+        <p>Completion / eligible submissions: {data.printableMenu.completed} / {data.printableMenu.submissions}. Pending jobs remain visible in this denominator.</p>
+        <div>{data.printableMenu.payments.map(row => <article key={row.currency}><span>{row.currency.toUpperCase()} · {row.orders} paid orders</span><strong>{(row.net / 100).toFixed(2)}</strong><small>Gross {(row.gross / 100).toFixed(2)} · refunds {(row.refunded / 100).toFixed(2)}</small></article>)}</div>
+      </section>}
       <p className="analytics-note">Anonymous first-party events since {data.since}. “People” counts distinct browser IDs; no email, prompt, image, or IP is stored. Recovery and rendered-step metrics use the new definition only from {data.recoveryV2Since ? new Date(data.recoveryV2Since).toLocaleString() : 'the first new event'}; do not compare them directly with the legacy October funnel.</p>
       <div className="analytics-metrics">{Object.entries(labels).map(([event, label]) => {
         const metric = totals.get(event);

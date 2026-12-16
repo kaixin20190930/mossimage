@@ -98,6 +98,8 @@ export class GenerationState extends DurableObject<Env> {
     addIntentColumn('measurement_version', "TEXT NOT NULL DEFAULT 'legacy'");
     addIntentColumn('provider', "TEXT NOT NULL DEFAULT 'fal'");
     addIntentColumn('dispatch_state', "TEXT NOT NULL DEFAULT 'queued'");
+    addIntentColumn('referral_visitor', 'TEXT');
+    addIntentColumn('workflow', 'TEXT');
     ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS generation_intents_owner_time ON generation_intents(owner_hash, write_ahead_at DESC)');
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS webhook_events (
       id TEXT PRIMARY KEY, created INTEGER NOT NULL
@@ -109,6 +111,15 @@ export class GenerationState extends DurableObject<Env> {
       PRIMARY KEY(day, event, visitor_hash, dimension)
     )`);
     ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS analytics_events_day ON analytics_events(day)');
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS referral_orders (
+      session_id TEXT PRIMARY KEY, visitor_hash TEXT NOT NULL, payment_id TEXT, invoice_id TEXT,
+      plan TEXT NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL,
+      refunded INTEGER NOT NULL DEFAULT 0, paid_at INTEGER NOT NULL
+    )`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS referral_activity (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, visitor_hash TEXT NOT NULL, event TEXT NOT NULL, created INTEGER NOT NULL
+    )`);
+    ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS referral_activity_time ON referral_activity(created)');
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS editing_interest (
       visitor_hash TEXT PRIMARY KEY, style_change INTEGER NOT NULL DEFAULT 0,
       selective_repaint INTEGER NOT NULL DEFAULT 0, text_replacement INTEGER NOT NULL DEFAULT 0,
@@ -192,6 +203,31 @@ export class GenerationState extends DurableObject<Env> {
     if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(now + 60000);
 
     const result = this.ctx.storage.transactionSync(() => {
+      if (path === '/referral/paid') {
+        const visitor = String(input.visitor || '');
+        const sessionId = String(input.sessionId || '');
+        const amount = Number(input.amount);
+        const paidAt = Number(input.paidAt);
+        const currency = String(input.currency || '').toLowerCase();
+        if (!/^[a-f0-9]{64}$/.test(visitor) || !/^cs_[a-zA-Z0-9_]{1,250}$/.test(sessionId) || !Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(paidAt) || paidAt <= 0 || !/^[a-z]{3}$/.test(currency)) throw new Error('Invalid attributed payment');
+        const paymentId = typeof input.paymentId === 'string' ? input.paymentId : null;
+        const invoiceId = typeof input.invoiceId === 'string' ? input.invoiceId : null;
+        const refunded = Math.min(amount, Math.max(this.read<number>(`referral-refund:${paymentId}`, now) || 0, this.read<number>(`referral-refund:${invoiceId}`, now) || 0));
+        this.ctx.storage.sql.exec(`INSERT OR IGNORE INTO referral_orders(session_id, visitor_hash, payment_id, invoice_id, plan, amount, currency, refunded, paid_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, sessionId, visitor, paymentId, invoiceId, String(input.plan || ''), amount, currency, refunded, paidAt);
+        return { recorded: true };
+      }
+      if (path === '/referral/refund') {
+        const amount = Number(input.amount);
+        if (!Number.isSafeInteger(amount) || amount < 0) throw new Error('Invalid refund amount');
+        for (const id of [input.paymentId, input.invoiceId]) {
+          if (typeof id !== 'string' || !/^(pi|in)_[a-zA-Z0-9_]+$/.test(id)) continue;
+          const refunded = Math.max(amount, this.read<number>(`referral-refund:${id}`, now) || 0);
+          this.write(`referral-refund:${id}`, refunded, now + 90 * 86400000);
+          this.ctx.storage.sql.exec('UPDATE referral_orders SET refunded = MIN(amount, MAX(refunded, ?)) WHERE payment_id = ? OR invoice_id = ?', refunded, id, id);
+        }
+        return { recorded: true };
+      }
       if (path === '/analytics/record') {
         const allowed = new Set([
           'generate_submit','generate_success','generate_fail','verify_email_sent','verify_success',
@@ -200,6 +236,7 @@ export class GenerationState extends DurableObject<Env> {
           'generation_error_view','generation_retry','refunded_retry_cta_view','uncertain_recheck_click',
           'verified_landing_view','quick_start_eligible','quick_start_rendered',
           'quick_start_view','quick_start_select','studio_view','editing_early_access_view',
+          'printablemenu_arrival','printablemenu_checkout_open',
         ]);
         const event = String(input.event || '');
         const visitorHash = String(input.visitorHash || '');
@@ -221,6 +258,7 @@ export class GenerationState extends DurableObject<Env> {
            DO UPDATE SET count = MIN(count + 1, 1000), last_seen = excluded.last_seen`,
           day, event, visitorHash, dimension, now, now,
         );
+        if (event === 'printablemenu_arrival' || event === 'printablemenu_checkout_open') this.ctx.storage.sql.exec('INSERT INTO referral_activity(visitor_hash, event, created) VALUES (?, ?, ?)', visitorHash, event, now);
         return { ok: true };
       }
 
@@ -248,6 +286,32 @@ export class GenerationState extends DurableObject<Env> {
       if (path === '/analytics/summary') {
         const days = Math.min(90, Math.max(1, Number(input.days) || 30));
         const since = new Date(now - (days - 1) * 86400000).toISOString().slice(0, 10);
+        const from = Number(input.referralFrom) || now - days * 86400000;
+        const to = Math.min(Number(input.referralTo) || now, now);
+        if (from >= to || to - from > 90 * 86400000) throw new Error('Invalid referral reporting window');
+        // Use event times for this window, rather than UTC-day analytics buckets.
+        const printableMenuArrivals = this.ctx.storage.sql.exec<{ arrivals: number; visitors: number }>(
+          `SELECT COUNT(*) AS arrivals, COUNT(DISTINCT visitor_hash) AS visitors FROM referral_activity WHERE event = 'printablemenu_arrival' AND created >= ? AND created < ?`, from, to,
+        ).one();
+        const checkout = this.ctx.storage.sql.exec<{ opens: number }>(`SELECT COUNT(*) AS opens FROM referral_activity WHERE event = 'printablemenu_checkout_open' AND created >= ? AND created < ?`, from, to).one();
+        const printableMenuGeneration = this.ctx.storage.sql.exec<{ submissions: number; accepted: number; completed: number; failed: number }>(
+          `SELECT COUNT(*) AS submissions,
+            COALESCE(SUM(provider_request_id IS NOT NULL), 0) AS accepted,
+            COALESCE(SUM(outcome = 'completed'), 0) AS completed,
+            COALESCE(SUM(resolved_at IS NOT NULL AND credit_action = 'restored' AND outcome != 'completed'), 0) AS failed
+           FROM generation_intents WHERE referral_visitor IS NOT NULL AND workflow = 'daily_specials' AND write_ahead_at >= ? AND write_ahead_at < ?`, from, to,
+        ).one();
+        const printableMenuPayments = this.ctx.storage.sql.exec(
+          `SELECT currency, COUNT(*) AS orders, SUM(amount) AS gross, SUM(refunded) AS refunded,
+                  SUM(amount - refunded) AS net FROM referral_orders WHERE paid_at >= ? AND paid_at < ? GROUP BY currency`, from, to,
+        ).toArray();
+        const printableMenu = {
+          from: new Date(from).toISOString(), to: new Date(to).toISOString(),
+          attribution: 'Same browser, seven days after a tagged arrival; activity within the reporting window. Initial Checkout payments only; amounts in minor currency units. Refunds reflect all received refund notifications for those orders.',
+          ...printableMenuArrivals, ...printableMenuGeneration, checkoutOpens: checkout.opens,
+          unresolved: printableMenuGeneration.submissions - printableMenuGeneration.completed - printableMenuGeneration.failed,
+          payments: printableMenuPayments,
+        };
         const totals = this.ctx.storage.sql.exec<{ event: string; events: number; visitors: number }>(
           `SELECT event, SUM(count) AS events, COUNT(DISTINCT visitor_hash) AS visitors
            FROM analytics_events WHERE day >= ? GROUP BY event ORDER BY event`, since,
@@ -281,7 +345,7 @@ export class GenerationState extends DurableObject<Env> {
         const generationReliability = this.ctx.storage.sql.exec<{ matured: number; completed: number; failed: number; unresolved: number; safety: number }>(
           `SELECT COUNT(*) AS matured,
              COALESCE(SUM(CASE WHEN outcome = 'completed' THEN 1 ELSE 0 END), 0) AS completed,
-             COALESCE(SUM(CASE WHEN outcome IN ('provider_failed_refunded','no_image_refunded') THEN 1 ELSE 0 END), 0) AS failed,
+             COALESCE(SUM(CASE WHEN outcome IN ('provider_failed_refunded','no_image_refunded','official_api_failed_refunded') THEN 1 ELSE 0 END), 0) AS failed,
              COALESCE(SUM(CASE WHEN resolved_at IS NULL THEN 1 ELSE 0 END), 0) AS unresolved,
              COALESCE(SUM(CASE WHEN outcome = 'safety_refunded' THEN 1 ELSE 0 END), 0) AS safety
            FROM generation_intents
@@ -326,7 +390,7 @@ export class GenerationState extends DurableObject<Env> {
                    SUM(composition_change) AS composition_change, SUM(other_choice) AS other_choice
             FROM editing_interest WHERE updated >= ?`, now - days * 86400000).one();
         return {
-          days, since, generatedAt: new Date(now).toISOString(), totals, daily, breakdowns,
+          days, since, generatedAt: new Date(now).toISOString(), totals, daily, breakdowns, printableMenu,
           generationFrequency, generationOutcomes, generationReliability,
           recoveryV2Since: recoveryV2Since ? new Date(recoveryV2Since).toISOString() : null,
           dailySnapshots, gscDaily, gscTopQueries, gscSync,
@@ -519,6 +583,7 @@ export class GenerationState extends DurableObject<Env> {
       if (path === '/reserve') {
         const owner = String(input.owner || '');
         const userId = typeof input.userId === 'string' ? input.userId : undefined;
+        const referralVisitor = typeof input.referralVisitor === 'string' && /^[a-f0-9]{64}$/.test(input.referralVisitor) ? input.referralVisitor : null;
         const reservationId = String(input.reservationId || crypto.randomUUID().replaceAll('-', ''));
         const intentId = String(input.intentId || crypto.randomUUID());
         const pixels = Number(input.pixels);
@@ -553,9 +618,10 @@ export class GenerationState extends DurableObject<Env> {
           this.write(`cooldown:${owner}`, true, now + 30000);
           if (this.env.AUTH_ENABLED === 'true') this.write(`preview-reservation:${reservationId}`, { owner, day, pixels }, midnight);
           this.ctx.storage.sql.exec(
-            `INSERT INTO generation_intents(intent_id, reservation_id, owner_hash, attempt_number, pixels, write_ahead_at, measurement_version)
-             VALUES (?, ?, ?, ?, ?, ?, 'reliability_v1')`, intentId, reservationId, owner, attempts + 1, pixels, now,
+            `INSERT INTO generation_intents(intent_id, reservation_id, owner_hash, attempt_number, pixels, write_ahead_at, measurement_version, referral_visitor)
+             VALUES (?, ?, ?, ?, ?, ?, 'reliability_v1', ?)`, intentId, reservationId, owner, attempts + 1, pixels, now, referralVisitor,
           );
+          if (input.workflow === 'daily_specials') this.ctx.storage.sql.exec('UPDATE generation_intents SET workflow = ? WHERE intent_id = ?', 'daily_specials', intentId);
           return { allowed: true, remaining: previewLimit - used - 1, mode: this.env.AUTH_ENABLED === 'true' ? 'preview' : 'legacy' };
         }
 
@@ -581,9 +647,10 @@ export class GenerationState extends DurableObject<Env> {
           'SELECT COUNT(*) AS count FROM generation_intents WHERE owner_hash = ? AND write_ahead_at >= ?', owner, dayStart,
         ).one().count;
         this.ctx.storage.sql.exec(
-          `INSERT INTO generation_intents(intent_id, reservation_id, owner_hash, user_id, attempt_number, pixels, write_ahead_at, measurement_version)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'reliability_v1')`, intentId, reservationId, owner, userId, attempts + 1, pixels, now,
+          `INSERT INTO generation_intents(intent_id, reservation_id, owner_hash, user_id, attempt_number, pixels, write_ahead_at, measurement_version, referral_visitor)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'reliability_v1', ?)`, intentId, reservationId, owner, userId, attempts + 1, pixels, now, referralVisitor,
         );
+        if (input.workflow === 'daily_specials') this.ctx.storage.sql.exec('UPDATE generation_intents SET workflow = ? WHERE intent_id = ?', 'daily_specials', intentId);
         return { allowed: true, mode: 'account', account: this.account(this.user(userId)!) };
       }
 
@@ -940,6 +1007,10 @@ export class GenerationState extends DurableObject<Env> {
         const paymentId = typeof input.paymentId === 'string' ? input.paymentId : undefined;
         const foundSub = subscriptionId ? this.ctx.storage.sql.exec<{ user_id: string; plan: string }>('SELECT user_id, plan FROM subscriptions WHERE stripe_id = ?', subscriptionId).toArray()[0] : undefined;
         const foundPayment = paymentId ? this.ctx.storage.sql.exec<{ user_id: string; plan: string; subscription_id: string | null }>('SELECT user_id, plan, subscription_id FROM payments WHERE stripe_id = ?', paymentId).toArray()[0] : undefined;
+        if (foundPayment && (action === 'pack' || action === 'subscription_start')) {
+          this.ctx.storage.sql.exec('INSERT INTO webhook_events(id, created) VALUES (?, ?)', eventId, now);
+          return { duplicate: true };
+        }
         const targetUser = userId || foundSub?.user_id || foundPayment?.user_id;
         if (!targetUser || !this.user(targetUser)) {
           this.ctx.storage.sql.exec('INSERT INTO webhook_events(id, created) VALUES (?, ?)', eventId, now);
@@ -1043,6 +1114,8 @@ export class GenerationState extends DurableObject<Env> {
     this.ctx.storage.sql.exec('DELETE FROM sessions WHERE expires <= ?', now);
     this.ctx.storage.sql.exec('DELETE FROM auth_codes WHERE expires <= ?', now);
     this.ctx.storage.sql.exec('DELETE FROM analytics_events WHERE day < ?', new Date(now - 90 * 86400000).toISOString().slice(0, 10));
+    this.ctx.storage.sql.exec('DELETE FROM referral_activity WHERE created < ?', now - 90 * 86400000);
+    this.ctx.storage.sql.exec('DELETE FROM referral_orders WHERE paid_at < ?', now - 90 * 86400000);
     this.ctx.storage.sql.exec('DELETE FROM generation_intents WHERE write_ahead_at < ?', now - 90 * 86400000);
     this.ctx.storage.sql.exec('DELETE FROM daily_funnel_snapshots WHERE day < ?', new Date(now - 365 * 86400000).toISOString().slice(0, 10));
     this.ctx.storage.sql.exec('DELETE FROM gsc_search_rows WHERE day < ?', new Date(now - 365 * 86400000).toISOString().slice(0, 10));

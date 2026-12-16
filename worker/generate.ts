@@ -6,6 +6,7 @@ import { generationSchema, sizes, validateLayout } from '../lib/generation';
 import { acceptingGenerations, generationProvider, identity, signJob } from '../lib/server';
 import { randomBytes } from 'node:crypto';
 import { sessionAccount } from './account';
+import { printableMenuReferral } from './referral';
 export async function generate(request: Request, env: Env) {
   const origin = request.headers.get('origin');
   if (!origin || origin !== env.APP_ORIGIN) return NextResponse.json({ error: 'Invalid request origin.' }, { status: 403 });
@@ -38,7 +39,8 @@ export async function generate(request: Request, env: Env) {
   const intentId = input.intentId || crypto.randomUUID();
   let providerRequestId: string | undefined;
   try {
-    const reservation = await stateCall<{ allowed: boolean; code?: string; remaining?: number; account?: unknown; providerRequestId?: string; outcome?: string }>(env, '/reserve', { owner, userId: account?.id, reservationId, intentId, pixels: width * height });
+    const referral = printableMenuReferral(request, env);
+    const reservation = await stateCall<{ allowed: boolean; code?: string; remaining?: number; account?: unknown; providerRequestId?: string; outcome?: string }>(env, '/reserve', { owner, userId: account?.id, reservationId, intentId, pixels: width * height, referralVisitor: referral?.visitorHash, workflow: input.workflow });
     if (!reservation.allowed) {
       if (reservation.code === 'duplicate_intent') {
         return NextResponse.json({

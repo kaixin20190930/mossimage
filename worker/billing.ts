@@ -3,6 +3,7 @@ import type { Env } from './env';
 import { acceptingCheckouts, paymentsConfigured, sessionAccount } from './account';
 import { stateCall } from './state';
 import { verifyStripeSignature } from './stripe-signature';
+import { printableMenuReferral } from './referral';
 
 type Plan = 'pack' | 'monthly' | 'annual';
 const checkoutSchema = z.object({ plan: z.enum(['pack', 'monthly', 'annual']) }).strict();
@@ -76,6 +77,11 @@ export async function createCheckout(request: Request, env: Env) {
     'metadata[user_id]': user.id,
     'metadata[plan]': input.plan,
   });
+  const referral = printableMenuReferral(request, env);
+  if (referral) {
+    form.set('metadata[referral_source]', 'printablemenu');
+    form.set('metadata[referral_visitor]', referral.visitorHash);
+  }
   if (user.stripeCustomerId) form.set('customer', user.stripeCustomerId);
   else form.set('customer_email', user.email);
   if (item.mode === 'payment') {
@@ -88,6 +94,7 @@ export async function createCheckout(request: Request, env: Env) {
   try {
     const session = await stripe(env, 'checkout/sessions', form);
     if (!session.url) throw new Error('Missing Checkout URL');
+    if (referral) await stateCall(env, '/analytics/record', { event: 'printablemenu_checkout_open', visitorHash: referral.visitorHash, properties: { plan: input.plan } });
     return Response.json({ url: session.url });
   } catch {
     return Response.json({ error: 'Checkout could not be started. Please try again.' }, { status: 502 });
@@ -115,12 +122,12 @@ type StripeObject = {
   id?: string; mode?: string; payment_status?: string; customer?: string;
   subscription?: string | { id?: string }; payment_intent?: string | { id?: string };
   invoice?: string | { id?: string }; billing_reason?: string; current_period_end?: number;
-  amount?: number; amount_refunded?: number;
+  amount?: number; amount_refunded?: number; amount_total?: number; currency?: string;
   metadata?: Record<string, string>; status?: string;
   lines?: { data?: Array<{ period?: { end?: number } }> };
   parent?: { subscription_details?: { subscription?: string; metadata?: Record<string, string> } };
 };
-type StripeEvent = { id: string; type: string; data: { object: StripeObject } };
+type StripeEvent = { id: string; type: string; created?: number; data: { object: StripeObject } };
 
 function stripeId(value: string | { id?: string } | undefined) {
   return typeof value === 'string' ? value : value?.id;
@@ -136,7 +143,7 @@ export async function stripeWebhook(request: Request, env: Env) {
   catch { return new Response('Invalid event', { status: 400 }); }
   const object = event.data.object;
   try {
-    if (event.type === 'checkout.session.completed' && object.payment_status === 'paid') {
+    if (['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type) && object.payment_status === 'paid') {
       const userId = object.metadata?.user_id;
       const plan = object.metadata?.plan as Plan | undefined;
       if (plan === 'pack') {
@@ -144,6 +151,13 @@ export async function stripeWebhook(request: Request, env: Env) {
       } else if (plan === 'monthly' || plan === 'annual') {
         const duration = plan === 'monthly' ? 31 * 86400000 : 366 * 86400000;
         await stateCall(env, '/billing/event', { eventId: event.id, action: 'subscription_start', userId, plan, customerId: object.customer, subscriptionId: stripeId(object.subscription), paymentId: stripeId(object.invoice), periodEnd: Date.now() + duration });
+      }
+      if (object.metadata?.referral_source === 'printablemenu' && /^[a-f0-9]{64}$/.test(object.metadata.referral_visitor || '')) {
+        await stateCall(env, '/referral/paid', {
+          sessionId: object.id, visitor: object.metadata.referral_visitor, plan,
+          paymentId: stripeId(object.payment_intent), invoiceId: stripeId(object.invoice),
+          amount: object.amount_total, currency: object.currency, paidAt: (event.created || 0) * 1000,
+        });
       }
     } else if (event.type === 'invoice.paid' && object.billing_reason !== 'subscription_create') {
       const subscriptionId = object.parent?.subscription_details?.subscription || stripeId(object.subscription);
@@ -159,8 +173,9 @@ export async function stripeWebhook(request: Request, env: Env) {
       });
     } else if (event.type === 'customer.subscription.deleted') {
       await stateCall(env, '/billing/event', { eventId: event.id, action: 'subscription_cancel', subscriptionId: object.id });
-    } else if (event.type === 'charge.refunded' && object.amount && object.amount_refunded && object.amount_refunded >= object.amount) {
-      await stateCall(env, '/billing/event', { eventId: event.id, action: 'refund_purchase', paymentId: stripeId(object.invoice) || stripeId(object.payment_intent) });
+    } else if (event.type === 'charge.refunded') {
+      await stateCall(env, '/referral/refund', { paymentId: stripeId(object.payment_intent), invoiceId: stripeId(object.invoice), amount: object.amount_refunded });
+      if (object.amount && object.amount_refunded && object.amount_refunded >= object.amount) await stateCall(env, '/billing/event', { eventId: event.id, action: 'refund_purchase', paymentId: stripeId(object.invoice) || stripeId(object.payment_intent) });
     } else if (event.type === 'charge.dispute.created') {
       await stateCall(env, '/billing/event', { eventId: event.id, action: 'freeze', userId: object.metadata?.user_id, paymentId: stripeId(object.payment_intent) });
     } else {

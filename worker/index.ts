@@ -11,6 +11,7 @@ import { dashboard, deleteAccount, deleteGeneration, exportAccount, exportedGene
 import { runDailyReporting } from './gsc';
 import { reconcileGenerationIntents } from './reconcile';
 import { consumeGenerationBatch } from './generation-queue';
+import { recordPrintableMenuArrival } from './referral';
 export { GenerationState } from './state';
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -100,7 +101,7 @@ export default {
         headers,
       });
     }
-    return assetResponse;
+    return recordPrintableMenuArrival(request, env, assetResponse);
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     if (controller.cron === '17 2 * * *') ctx.waitUntil(runDailyReporting(env, controller.scheduledTime));

@@ -282,6 +282,7 @@ export function Studio() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             intentId,
+            ...(menuPoster ? { workflow: 'daily_specials' } : {}),
             prompt: text,
             size,
             mode,

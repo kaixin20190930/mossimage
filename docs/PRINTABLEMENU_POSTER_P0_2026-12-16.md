@@ -24,3 +24,13 @@ PrintableMenu changes are in the sibling project `../Menu/src/app.js` and `../Me
 - Live browser acceptance followed `/?template=classic` → two selected dishes → MossImage. Restaurant name and the $5.50/$4.50 prices were present in the prompt; Generate free preview was enabled. No generation request was submitted.
 - Clicking Return to PrintableMenu reopened `/?template=classic#menu-editor` with the Juniper Café draft intact.
 - Production config remained generation enabled, payments enabled, provider moss, anonymous limit one.
+
+## One-image production acceptance
+
+At approximately 22:44–22:45 Asia/Shanghai on December 16, the real email-code login flow was used for the owner's existing free account. Its starting balance was two starter credits. The classic PrintableMenu draft supplied Juniper Café, Today’s Specials, Maple oat latte $5.50 and Cold brew $4.50 through the released UI.
+
+- Submitted exactly once from Studio. Request `moss-1df70ce6-0113-4cbd-bb88-b2b654d616a9`, seed `580307735`.
+- The completed image and private account history both appeared. Balance was one starter credit, zero subscription and pack credits. Credit activity contained exactly one new generation debit of -1.
+- Clicked Studio Download. The downloaded file `/Users/liukai/Downloads/moss-image-580307735.png` was 3,148,566 bytes, a valid 1024×1024 RGB PNG.
+- Visually checked the downloaded original. The restaurant name, headline, both dish names and both dollar prices matched the selected menu. No visible watermark. The model added a coffee illustration despite the prompt excluding food photographs, so it remains illustrative artwork rather than a real dish photo.
+- No further generation, product-code change or deployment was performed. Keep the release in observation.

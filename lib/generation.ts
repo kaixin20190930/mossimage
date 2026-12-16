@@ -15,6 +15,7 @@ export const generationSchema = z.object({
   // Narrow bounds keep shared URLs from becoming unbounded compute requests.
   guidanceScale: z.number().min(1).max(6).optional(),
   steps: z.number().int().min(4).max(50).optional(),
+  workflow: z.literal('daily_specials').optional(),
 }).strict();
 export const layoutSchema = z.object({
   summary: z.object({ caption: z.string().min(3) }).passthrough(),

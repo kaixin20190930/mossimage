@@ -67,10 +67,14 @@ export async function analyticsSummary(request: Request, env: Env) {
     return Response.json({ error: 'Not authorized.' }, { status: 403 });
   }
   const days = Math.floor(Math.min(90, Math.max(1, Number(new URL(request.url).searchParams.get('days')) || 30)));
+  const params = new URL(request.url).searchParams;
+  const from = params.has('from') ? Date.parse(params.get('from')!) : undefined;
+  const to = params.has('to') ? Date.parse(params.get('to')!) : undefined;
+  if ((from !== undefined && !Number.isFinite(from)) || (to !== undefined && !Number.isFinite(to)) || (from !== undefined && to !== undefined && (from >= to || to - from > 90 * 86400000))) return Response.json({ error: 'Invalid reporting window.' }, { status: 400 });
   if (new URL(request.url).searchParams.get('review') === 'legacy') {
     return Response.json(await stateCall(env, '/intent/review-list', {}), { headers: { 'Cache-Control': 'no-store' } });
   }
-  return Response.json(await stateCall(env, '/analytics/summary', { days }), {
+  return Response.json(await stateCall(env, '/analytics/summary', { days, referralFrom: from, referralTo: to }), {
     headers: { 'Cache-Control': 'no-store' },
   });
 }
