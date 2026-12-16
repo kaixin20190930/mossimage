@@ -668,6 +668,7 @@ export class GenerationState extends DurableObject<Env> {
           SELECT i.intent_id, i.provider_request_id, i.outcome, i.credit_action,
             i.failure_reason, i.write_ahead_at, j.bucket, j.resolved AS job_resolved,
             g.status AS generation_status, (g.image_key IS NOT NULL) AS has_archive,
+            (SELECT json_extract(value, '$.status') FROM entries WHERE key = 'result:' || i.provider_request_id AND expires > ${now}) AS cached_status,
             (SELECT COALESCE(SUM(delta), 0) FROM ledger WHERE source_id = 'reserve:' || i.reservation_id) AS debit,
             (SELECT COALESCE(SUM(delta), 0) FROM ledger WHERE source_id = 'refund:' || i.reservation_id) AS restored
           FROM generation_intents i
