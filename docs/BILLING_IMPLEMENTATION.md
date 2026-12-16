@@ -58,6 +58,7 @@ Product metadata is optional because the Worker identifies plans from its server
 Create one Stripe webhook endpoint at `https://mossimage.run/api/stripe/webhook/` and subscribe it to:
 
 - `checkout.session.completed`
+- `checkout.session.async_payment_succeeded`
 - `invoice.paid`
 - `customer.subscription.created`
 - `customer.subscription.updated`

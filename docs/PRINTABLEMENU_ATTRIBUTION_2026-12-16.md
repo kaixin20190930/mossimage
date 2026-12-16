@@ -13,3 +13,12 @@ For the observation week use `from=2026-12-17T00:00:00+08:00` and `to=2026-12-24
 Cookie deletion, blocked cookies and switching browsers/devices break this browser-level attribution. No identity matching or cross-site login synchronization has been introduced. The first release reads source from the tagged landing URL, which can be copied; it is attribution evidence rather than proof of a genuine click on PrintableMenu.
 
 Validation covers landing persistence, stable/expired/tampered cookies, task source propagation, three terminal states, exclusion of generic generation, Checkout metadata, valid and invalid webhook signatures, unpaid sessions, duplicate and delayed-success delivery, partial-refund replay, and one-time credit granting. Network calls are mocked in this targeted integration test. There is no new real image generation or real charge.
+
+## Release and remaining production check
+
+- Source `57a3f1e`, production Worker `173f2015-2262-4a8e-9eea-cae0cffde50b`.
+- Targeted integration tests passed (26 assertions/subtests reported by the runner), TypeScript and production build passed.
+- On December 16 at approximately 23:07 Asia/Shanghai, the real administrator report showed one deliberate landing and one referred browser, with zero new attributed tasks and payments. A supplementary HTML request confirmed that the signed HttpOnly cookie is issued and the landing response is private/no-store. These tests are outside the December 17–23 window.
+- The December 24 10:00 one-time review was updated to use the exact server `printableMenu` reporting window. It must not infer revenue from the client success-page event.
+- Production Stripe event subscription still requires a read-only check in the product-owning Stripe account. Local API credentials are test mode, and the CLI default account is a different product account, as already noted in STRIPE_AND_EMAIL_SETUP.md. No production key or webhook configuration was changed. Browser login reached a Google passkey verification step.
+- Before declaring production payment collection fully accepted, confirm the enabled destination is `https://mossimage.run/api/stripe/webhook/` and receives `checkout.session.completed`, `checkout.session.async_payment_succeeded`, and `charge.refunded`. Do not create another endpoint, reveal/rotate credentials, generate a new image or perform a real charge for this check.
