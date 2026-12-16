@@ -29,7 +29,7 @@ export default function MenuUseCasePage() {
   const structuredData = {
     '@context': 'https://schema.org',
     '@graph': [
-      { '@type': 'WebPage', '@id': `${canonical}#page`, name: title, description, url: canonical, isPartOf: { '@id': 'https://mossimage.run/#website' }, dateModified: '2026-10-26' },
+      { '@type': 'WebPage', '@id': `${canonical}#page`, name: title, description, url: canonical, isPartOf: { '@id': 'https://mossimage.run/#website' }, dateModified: '2026-12-16' },
       breadcrumbStructuredData([
         { name: 'MOSS-Image Generator', url: 'https://mossimage.run/' },
         { name: 'Use Cases', url: 'https://mossimage.run/use-cases/' },
@@ -83,6 +83,7 @@ export default function MenuUseCasePage() {
         <h2>Use it for visual direction, then verify the details</h2>
         <p>These images are useful for mood exploration, pitch decks, campaign concepts, and testing a menu’s visual direction. They do not manage products, allergens, inventory, tax, QR codes, or orders. Generated wording can change, so verify every dish name and price before sharing or printing.</p>
         <p>For exact final typography and accessible menu content, recreate the approved concept with editable text in your design or publishing workflow.</p>
+        <p><a href="https://printablemenu.com/#menu-editor">Create an editable menu with PrintableMenu →</a> Add dishes and prices, save a printable PDF, or publish a digital menu with a reusable QR code. Then choose 1–3 dishes to bring into MossImage for a daily-specials poster.</p>
       </section>
 
       <section id="create" className="prompt-final-cta">

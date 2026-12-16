@@ -3,7 +3,7 @@
  * schema-only changes do not advance these values.
  */
 export const contentLastModified: Record<string, string> = {
-  '': '2026-11-08',
+  '': '2026-12-16',
   gallery: '2026-10-31',
   'guide/prompt': '2026-11-19',
   'guide/prompt-enhancer': '2026-11-19',

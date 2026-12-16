@@ -7,6 +7,7 @@ import { ArrowDownToLine, Check, LoaderCircle, RotateCcw, SlidersHorizontal, Spa
 import { layoutExample, sizes, validateLayout } from '@/lib/generation';
 import { featuredImageById, featuredImages, type FeaturedImage } from '@/lib/featured-images';
 import { track } from '@/lib/analytics';
+import { menuPosterReturn, readMenuPoster } from '@/lib/menu-poster';
 
 const examples = featuredImages.filter(image => image.featured);
 const quickStarts = ['bilingual-menu', 'jazz-poster', 'botanical-poster', 'product-showcase', 'g25', 'g29']
@@ -82,6 +83,8 @@ export function Studio() {
   const [upgradeVisible, setUpgradeVisible] = useState(false);
   const [starterComplete, setStarterComplete] = useState(false);
   const [verifiedWelcome, setVerifiedWelcome] = useState(false);
+  const [menuPoster, setMenuPoster] = useState(false);
+  const [menuReturnHref, setMenuReturnHref] = useState('https://printablemenu.com/#menu-editor');
   const alive = useRef(true);
   const upgradeTracked = useRef(false);
   const generationSource = useRef<'default' | 'example' | 'quick_start' | 'shared' | 'manual'>('default');
@@ -100,6 +103,7 @@ export function Studio() {
   useEffect(() => {
     alive.current = true;
     const params = new URLSearchParams(window.location.search);
+    const importedPoster = readMenuPoster(window.location.hash);
     const cfgParam = Number(params.get('cfg'));
     const stepsParam = Number(params.get('steps'));
     if (Number.isFinite(cfgParam) && cfgParam >= 1 && cfgParam <= 6) setGuidanceScale(cfgParam);
@@ -121,7 +125,19 @@ export function Studio() {
     if (params.get('model') === 'base') setModel('base');
     else if (params.get('model') === 'sft') setModel('sft');
     const selected = featuredImageById(params.get('example'));
-    if (selected) {
+    if (importedPoster) {
+      generationSource.current = 'shared';
+      setMenuPoster(true);
+      setMenuReturnHref(menuPosterReturn(window.location.hash));
+      setModel('sft');
+      setMode('text');
+      setPrompt(importedPoster);
+      setSize('square');
+      setSeed('');
+      setGuidanceScale(3);
+      setSteps(50);
+      requestAnimationFrame(() => document.getElementById('studio')?.scrollIntoView());
+    } else if (selected) {
       generationSource.current = 'example';
       setMode(selected.mode);
       setSize(selected.size);
@@ -139,7 +155,7 @@ export function Studio() {
     } else if (params.get('mode') === 'layout') {
       setMode('layout');
     }
-    track('studio_view', { source: generationSource.current });
+    track('studio_view', { source: generationSource.current, ...(importedPoster ? { example: 'printablemenu-specials' } : {}) });
     try {
       const saved = JSON.parse(window.sessionStorage.getItem(pendingGenerationKey) || 'null') as PendingGeneration | null;
       if (saved?.intentId) {
@@ -491,6 +507,7 @@ export function Studio() {
   }
 
   function applyExample(id: string, source: 'example' | 'quick_start' = 'example') {
+    setMenuPoster(false);
     const selected = featuredImageById(id);
     if (!selected) return;
     setMode(selected.mode);
@@ -515,6 +532,7 @@ export function Studio() {
     <section id="studio" className="studio">
       <div className="controls">
         <div className="panel-title"><span><Sparkles size={17}/> Your imagination, a little wilder.</span><span className="tiny-tag">MOSS-Image {model === 'sft' ? 'SFT' : 'Base'}</span></div>
+        {menuPoster && <div className="base-model-notice" role="status"><strong>Your daily specials are ready to generate.</strong><p>Review the imported wording below, then generate your poster. Check every dish and price in the finished image before sharing.</p><a href={menuReturnHref}>Return to PrintableMenu →</a></div>}
         <fieldset className="model-selector">
           <legend>Model</legend>
           <button type="button" className={model === 'sft' ? 'selected' : ''} aria-pressed={model === 'sft'} onClick={() => { setModel('sft'); setError(''); }}><span><strong>MOSS-Image SFT</strong><small>Hosted here · stronger text-led generation</small></span>{model === 'sft' && <Check size={14}/>}</button>
@@ -538,10 +556,11 @@ export function Studio() {
       <div className="preview-panel">
         <div className="preview-top"><span><span className={`status-dot ${busy ? 'pulsing' : ''}`}/>{busy ? 'CREATING' : 'YOUR CANVAS'}</span><span>{signedIn === false ? '1024 × 1024 PREVIEW' : `${sizes[size].width} × ${sizes[size].height}`}</span></div>
         <div className="canvas" aria-live="polite">
-          {image ? <img src={image} alt="Your MOSS-Image generation"/> : <div className="empty-canvas example-canvas"><Image className="empty-preview-image" src={examples[0].src} alt="Example MOSS-Image output" fill sizes="(max-width: 760px) 100vw, 50vw" priority/><div className="empty-example-card"><span className="canvas-note">REAL EXAMPLE OUTPUT</span><h2>Start with a prompt<br/><em>that already works.</em></h2><p>{prompt === examples[0].prompt ? 'This bilingual menu prompt is already filled in below. Edit it or generate the preview.' : 'Load this bilingual menu example, then make it your own.'}</p><button type="button" onClick={() => applyExample(examples[0].id)}>{prompt === examples[0].prompt ? 'Loaded in prompt' : 'Use this example'}</button></div></div>}
+          {image ? <img src={image} alt="Your MOSS-Image generation"/> : <div className="empty-canvas example-canvas"><Image className="empty-preview-image" src={examples[0].src} alt="Example MOSS-Image output" fill sizes="(max-width: 760px) 100vw, 50vw" priority/><div className="empty-example-card"><span className="canvas-note">{menuPoster ? 'EXAMPLE OUTPUT · YOUR POSTER WILL APPEAR HERE' : 'REAL EXAMPLE OUTPUT'}</span><h2>{menuPoster ? <>Your specials,<br/><em>ready to share.</em></> : <>Start with a prompt<br/><em>that already works.</em></>}</h2><p>{menuPoster ? 'Your PrintableMenu dishes are loaded. Review the prompt and choose Generate to create your poster.' : prompt === examples[0].prompt ? 'This bilingual menu prompt is already filled in below. Edit it or generate the preview.' : 'Load this bilingual menu example, then make it your own.'}</p>{!menuPoster && <button type="button" onClick={() => applyExample(examples[0].id)}>{prompt === examples[0].prompt ? 'Loaded in prompt' : 'Use this example'}</button>}</div></div>}
           {busy && <div className="loading-overlay"><LoaderCircle className="spin"/><p>{status}</p></div>}
         </div>
         <div className="preview-bottom"><span>{image ? `Seed ${resultSeed ?? 'random'}` : 'Use the example or write your own prompt.'}</span>{image ? <div className="result-actions"><a href={image} target="_blank" rel="noreferrer">Open image</a><button onClick={download} disabled={downloading}><ArrowDownToLine size={15}/> Download</button><button onClick={() => void copyCurrentPrompt()}>Copy prompt</button></div> : <span className="preview-mark">✳</span>}</div>
+        {image && menuPoster && <p className="concept-note">Check all dishes and prices before sharing. <a href={menuReturnHref}>Edit your menu or make a printable PDF in PrintableMenu →</a></p>}
         {image && <div className="result-next"><span>What&apos;s next?</span><div><button type="button" onClick={tryAnotherPrompt}><RotateCcw size={15}/><strong>Try another prompt</strong><small>Return to your wording and refine it.</small></button><Link href="/json-layout/"><span className="code-icon">{'{ }'}</span><strong>Build a JSON layout</strong><small>Guide text and objects into regions.</small></Link><Link href="/account/#images"><span>▧</span><strong>Browse your images</strong><small>Return to saved work and prompts.</small></Link></div></div>}
         {previewComplete && signedIn === false && <div className="preview-complete" role="status"><div><strong>Free preview complete.</strong><span>Sign in by email for 3 full-size starter images and private generation history.</span></div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button></div>}
         {issue && <div className={`generation-notice ${issue.kind}`} role="alert">
