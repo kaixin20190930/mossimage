@@ -64,7 +64,13 @@ export async function reconcileGenerationIntents(env: Env) {
       await stateCall(env, '/intent/resolve', { requestId, outcome: 'completed', creditAction: 'consumed', resolutionSource: 'reconciler' });
       await stateCall(env, '/result', { requestId, result: { status: 'COMPLETED', image: archivedImage || image, seed: data.seed } });
       completed++;
-    } catch {
+    } catch (error) {
+      if (error && typeof error === 'object' && 'status' in error && error.status === 410) {
+        await stateCall(env, '/intent/deprecated', { requestId });
+        console.error(JSON.stringify({ event: 'fal_endpoint_deprecated', requestId }));
+        unresolved++;
+        continue;
+      }
       await stateCall(env, '/intent/uncertain', { requestId, reason: 'poll_uncertain' }).catch(() => undefined);
       unresolved++;
     }

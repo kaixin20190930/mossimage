@@ -21,13 +21,29 @@
   },
   "durable_objects": { "bindings": [{ "name": "GENERATION_STATE", "class_name": "GenerationState" }] },
   "r2_buckets": [{ "binding": "GENERATIONS", "bucket_name": "mossimage-generations" }],
+  "queues": {
+    "producers": [{ "binding": "GENERATION_QUEUE", "queue": "mossimage-generation-jobs" }],
+    "consumers": [{
+      "queue": "mossimage-generation-jobs",
+      "max_batch_size": 1,
+      "max_concurrency": 1,
+      "max_batch_timeout": 1,
+      "max_retries": 2,
+      "dead_letter_queue": "mossimage-generation-dlq"
+    }]
+  },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GenerationState"] }],
   "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["login@mossimage.run"] }],
   "triggers": { "crons": ["*/10 * * * *", "17 2 * * *"] },
   "vars": {
     "APP_ORIGIN": "https://mossimage.run",
     "GENERATION_ENABLED": "true",
+    "ACCEPT_NEW_GENERATIONS": "false",
+    "ACCEPT_NEW_CHECKOUTS": "false",
+    "GENERATION_PROVIDER": "moss",
+    "MOSS_MODEL_ID": "moss-image-sft-1.0",
     "DAILY_PIXEL_LIMIT": "20000000",
+    "FREE_DAILY_CALL_LIMIT": "20",
     "LOCAL_DEV": "false",
     "AUTH_ENABLED": "true",
     "AUTH_EMAIL_FROM": "login@mossimage.run",

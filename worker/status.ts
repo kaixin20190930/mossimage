@@ -2,11 +2,12 @@ import type { Env } from './env';
 import { stateCall } from './state';
 const NextResponse = Response;
 import { createFalClient } from '@fal-ai/client';
-import { configured, identity, verifyJob } from '../lib/server';
+import { appConfigured, identity, verifyJob } from '../lib/server';
 import { sessionAccount } from './account';
 export async function status(request: Request, env: Env) {
   const reply = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
-  if (!configured(env)) return reply({ error: 'Generation is unavailable.' }, 503);
+  // Existing jobs remain checkable while new submissions are paused.
+  if (!appConfigured(env)) return reply({ error: 'Generation status is unavailable.' }, 503);
   let requestId: string;
   let owner: string;
   let account: Awaited<ReturnType<typeof sessionAccount>> = null;
@@ -19,6 +20,19 @@ export async function status(request: Request, env: Env) {
     const poll = await stateCall<{ cached?: unknown; acquired?: boolean }>(env, '/poll', { requestId });
     if (poll.cached) return reply(poll.cached);
     if (!poll.acquired) return reply({ status: 'IN_PROGRESS' });
+    const stored = await stateCall<{ intent?: { outcome: string } }>(env, '/intent/provider-state', { requestId });
+    if (stored.intent?.outcome === 'provider_deprecated_review') {
+      await stateCall(env, '/release', { requestId });
+      return reply({ code: 'generation_poll_uncertain', creditRestored: false, error: 'This earlier generation is awaiting support review. Its delivery and credit records will be checked together.' }, 502);
+    }
+    if (requestId.startsWith('moss-')) {
+      await stateCall(env, '/release', { requestId });
+      return reply({ status: 'IN_PROGRESS' });
+    }
+    if (!env.FAL_KEY) {
+      await stateCall(env, '/release', { requestId });
+      return reply({ code: 'generation_poll_uncertain', creditRestored: false, error: 'This earlier generation still needs provider reconciliation.' }, 502);
+    }
     const fal = createFalClient({ credentials: env.FAL_KEY });
     const status = await fal.queue.status('fal-ai/moss-image', { requestId, logs: false });
     if (status.status !== 'COMPLETED') {
@@ -65,7 +79,12 @@ export async function status(request: Request, env: Env) {
     await stateCall(env, '/intent/resolve', { requestId, outcome: 'completed', creditAction: 'consumed' });
     await stateCall(env, '/result', { requestId, result: body });
     return reply(body);
-  } catch {
+  } catch (error) {
+    if (error && typeof error === 'object' && 'status' in error && error.status === 410) {
+      await stateCall(env, '/intent/deprecated', { requestId });
+      await stateCall(env, '/release', { requestId });
+      return reply({ code: 'generation_poll_uncertain', creditRestored: false, error: 'The previous generation provider is unavailable. This request is queued for support review. Your balance will be reconciled against its delivery record.' }, 502);
+    }
     await stateCall(env, '/intent/uncertain', { requestId, reason: 'poll_uncertain' }).catch(() => undefined);
     await stateCall(env, '/release', { requestId }).catch(() => undefined);
     return reply({ code: 'generation_poll_uncertain', creditRestored: false, error: 'This generation is still being checked. Check this job again before submitting another one.' }, 502);

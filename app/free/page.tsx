@@ -63,7 +63,8 @@ export default function FreePage() {
         <div className="feature-list">
           {free.features.map(feature => <span key={feature}><Check size={15}/>{feature}</span>)}
         </div>
-        <p className="small-note">Generation uses a shared service budget and cooldown. Availability can pause temporarily when the daily budget is reached.</p>
+        <p className="small-note">Try one 1024 × 1024 preview per network each day before signing in. Confirmed failures restore that preview, with up to three attempts per day. Email verification adds three one-time starter credits.</p>
+        <p className="small-note">Free generations share a daily budget of 20 provider calls and a cooldown. Availability can pause when that budget is reached. Purchased credits use a separate budget.</p>
         <p className="small-note">{creditRestorePolicy} If a submitted job is still being checked, the studio lets you check that original job before starting another.</p>
       </section>
 

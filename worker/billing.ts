@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Env } from './env';
-import { paymentsConfigured, sessionAccount } from './account';
+import { acceptingCheckouts, paymentsConfigured, sessionAccount } from './account';
 import { stateCall } from './state';
 import { verifyStripeSignature } from './stripe-signature';
 
@@ -56,7 +56,7 @@ export async function deleteStripeCustomer(env: Env, customerId: string) {
 }
 
 export async function createCheckout(request: Request, env: Env) {
-  if (!paymentsConfigured(env)) return Response.json({ error: 'Payments are not available yet.' }, { status: 503 });
+  if (!acceptingCheckouts(env)) return Response.json({ code: 'checkout_paused', error: 'New purchases are temporarily paused while image generation is under maintenance.' }, { status: 503 });
   if (!sameOrigin(request, env)) return Response.json({ error: 'Invalid request origin.' }, { status: 403 });
   const user = await sessionAccount(request, env);
   if (!user) return Response.json({ error: 'Sign in before purchasing credits.' }, { status: 401 });

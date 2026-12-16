@@ -1,15 +1,16 @@
 import type { Env } from './env';
-import { configured } from '../lib/server';
+import { acceptingGenerations, generationProvider } from '../lib/server';
 import { generate } from './generate';
 import { status } from './status';
 import { generationIntent } from './intent';
-import { account, logout, requestCode, verifyCode, authConfigured, paymentsConfigured } from './account';
+import { account, logout, requestCode, verifyCode, authConfigured, acceptingCheckouts } from './account';
 import { createCheckout, createPortal, stripeWebhook } from './billing';
 import { analyticsSummary, recordAnalytics } from './analytics';
 import { recordEditingInterest } from './editing-interest';
 import { dashboard, deleteAccount, deleteGeneration, exportAccount, exportedGenerationImage, generationImage } from './dashboard';
 import { runDailyReporting } from './gsc';
 import { reconcileGenerationIntents } from './reconcile';
+import { consumeGenerationBatch } from './generation-queue';
 export { GenerationState } from './state';
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -58,7 +59,7 @@ export default {
     if (path in apiMethods) {
       const expected = apiMethods[path];
       if (request.method !== expected) return Response.json({ error: 'Method not allowed.' }, { status: 405, headers: { Allow: expected, 'Cache-Control': 'no-store' } });
-      if (path === '/api/config') return Response.json({ enabled: configured(env) && !!env.GENERATION_STATE, authEnabled: authConfigured(env), paymentsEnabled: paymentsConfigured(env), anonymousPreviewLimit: env.AUTH_ENABLED === 'true' ? 1 : 0 }, { headers: { 'Cache-Control': 'no-store' } });
+      if (path === '/api/config') return Response.json({ enabled: acceptingGenerations(env) && !!env.GENERATION_STATE, authEnabled: authConfigured(env), paymentsEnabled: acceptingCheckouts(env), provider: generationProvider(env), maintenanceReason: acceptingGenerations(env) ? null : 'provider_maintenance', anonymousPreviewLimit: env.AUTH_ENABLED === 'true' ? 1 : 0 }, { headers: { 'Cache-Control': 'no-store' } });
       try {
         const handlers: Record<string, () => Promise<Response>> = {
           '/api/generate': () => generate(request, env),
@@ -104,5 +105,8 @@ export default {
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     if (controller.cron === '17 2 * * *') ctx.waitUntil(runDailyReporting(env, controller.scheduledTime));
     else ctx.waitUntil(reconcileGenerationIntents(env));
+  },
+  async queue(batch: MessageBatch<unknown>, env: Env) {
+    await consumeGenerationBatch(batch as MessageBatch<import('./env').GenerationQueueMessage>, env);
   },
 } satisfies ExportedHandler<Env>;

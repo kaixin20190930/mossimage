@@ -96,6 +96,8 @@ export class GenerationState extends DurableObject<Env> {
     addIntentColumn('size', 'TEXT');
     addIntentColumn('prompt_length_bucket', 'TEXT');
     addIntentColumn('measurement_version', "TEXT NOT NULL DEFAULT 'legacy'");
+    addIntentColumn('provider', "TEXT NOT NULL DEFAULT 'fal'");
+    addIntentColumn('dispatch_state', "TEXT NOT NULL DEFAULT 'queued'");
     ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS generation_intents_owner_time ON generation_intents(owner_hash, write_ahead_at DESC)');
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS webhook_events (
       id TEXT PRIMARY KEY, created INTEGER NOT NULL
@@ -533,7 +535,9 @@ export class GenerationState extends DurableObject<Env> {
           return { allowed: false, code: 'duplicate_intent', providerRequestId: existingIntent.provider_request_id, outcome: existingIntent.outcome };
         }
         const total = this.read<number>(`pixels:${day}`, now) ?? 0;
-        if (total + pixels > cap) return { allowed: false, code: 'budget' };
+        // The official provider bills per image tier, not by pixel. Its free
+        // call budget is enforced immediately before dispatch.
+        if (this.env.GENERATION_PROVIDER !== 'moss' && total + pixels > cap) return { allowed: false, code: 'budget' };
 
         if (!userId) {
           const previewLimit = this.env.AUTH_ENABLED === 'true' ? 1 : 3;
@@ -588,8 +592,8 @@ export class GenerationState extends DurableObject<Env> {
         const requestId = String(input.requestId || '');
         if (!/^[0-9a-f-]{36}$/.test(intentId) || !requestId || requestId.length > 256) throw new Error('Invalid generation intent');
         this.ctx.storage.sql.exec(
-          `UPDATE generation_intents SET provider_request_id = ?, provider_accepted_at = ?, outcome = 'provider_accepted'
-           WHERE intent_id = ?`, requestId, now, intentId,
+          `UPDATE generation_intents SET provider_request_id = ?, provider = ?, provider_accepted_at = ?, outcome = 'provider_accepted'
+           WHERE intent_id = ?`, requestId, input.provider === 'moss' ? 'moss' : 'fal', now, intentId,
         );
         const reservationId = String(input.reservationId || '');
         const prompt = String(input.prompt || '');
@@ -620,6 +624,63 @@ export class GenerationState extends DurableObject<Env> {
         return { ok: true };
       }
 
+      if (path === '/official/claim') {
+        const requestId = String(input.requestId || '');
+        const output = this.read<{ image: string }>(`official-output:${requestId}`, now);
+        if (output) return { claimed: false, output };
+        const row = this.ctx.storage.sql.exec<{ dispatch_state: string; resolved_at: number | null; user_id: string | null }>(
+          "SELECT dispatch_state, resolved_at, user_id FROM generation_intents WHERE provider_request_id = ? AND provider = 'moss'", requestId,
+        ).toArray()[0];
+        if (!row || row.resolved_at || row.dispatch_state !== 'queued') return { claimed: false };
+        const bucket = this.ctx.storage.sql.exec<{ bucket: string }>('SELECT bucket FROM jobs WHERE request_id = ?', requestId).toArray()[0]?.bucket;
+        const free = !row.user_id || bucket === 'starter';
+        const day = new Date(now).toISOString().slice(0, 10);
+        const key = `official-free-calls:${day}`;
+        const used = this.read<number>(key, now) || 0;
+        const limit = Number(this.env.FREE_DAILY_CALL_LIMIT || '20');
+        if (free && (!Number.isSafeInteger(limit) || used >= limit)) return { claimed: false, budgetExceeded: true };
+        this.ctx.storage.sql.exec("UPDATE generation_intents SET dispatch_state = 'dispatched' WHERE provider_request_id = ?", requestId);
+        if (free) this.write(key, used + 1, Date.parse(`${day}T00:00:00Z`) + 86400000);
+        return { claimed: true };
+      }
+
+      if (path === '/official/retry') {
+        this.ctx.storage.sql.exec("UPDATE generation_intents SET dispatch_state = 'queued' WHERE provider_request_id = ? AND provider = 'moss' AND resolved_at IS NULL", String(input.requestId || ''));
+        return { ok: true };
+      }
+
+      if (path === '/official/output') {
+        const image = String(input.image || '');
+        if (new URL(image).protocol !== 'https:') throw new Error('Invalid image');
+        this.write(`official-output:${String(input.requestId)}`, { image }, now + 30 * 86400000);
+        return { ok: true };
+      }
+
+      if (path === '/intent/deprecated') {
+        this.ctx.storage.sql.exec("UPDATE generation_intents SET outcome = 'provider_deprecated_review', failure_reason = 'endpoint_deprecated' WHERE provider_request_id = ? AND resolved_at IS NULL", String(input.requestId || ''));
+        return { ok: true };
+      }
+
+      if (path === '/intent/review-list') {
+        // Read-only reconciliation evidence. Excludes user identity, prompts,
+        // image URLs, and any automatic credit changes.
+        return { tasks: this.ctx.storage.sql.exec(`
+          SELECT i.intent_id, i.provider_request_id, i.outcome, i.credit_action,
+            i.failure_reason, i.write_ahead_at, j.bucket, j.resolved AS job_resolved,
+            g.status AS generation_status, (g.image_key IS NOT NULL) AS has_archive,
+            (SELECT COALESCE(SUM(delta), 0) FROM ledger WHERE source_id = 'reserve:' || i.reservation_id) AS debit,
+            (SELECT COALESCE(SUM(delta), 0) FROM ledger WHERE source_id = 'refund:' || i.reservation_id) AS restored
+          FROM generation_intents i
+          LEFT JOIN jobs j ON j.reservation_id = i.reservation_id
+          LEFT JOIN generations g ON g.request_id = i.provider_request_id
+          WHERE i.provider = 'fal' AND i.resolved_at IS NULL
+          ORDER BY i.write_ahead_at LIMIT 1000`).toArray() };
+      }
+
+      if (path === '/intent/provider-state') {
+        return { intent: this.ctx.storage.sql.exec<{ outcome: string }>('SELECT outcome FROM generation_intents WHERE provider_request_id = ?', String(input.requestId || '')).toArray()[0] };
+      }
+
       if (path === '/intent/uncertain') {
         const intentId = typeof input.intentId === 'string' ? input.intentId : undefined;
         const requestId = typeof input.requestId === 'string' ? input.requestId : undefined;
@@ -648,9 +709,10 @@ export class GenerationState extends DurableObject<Env> {
         return { intents: this.ctx.storage.sql.exec<{ provider_request_id: string; user_id: string | null; write_ahead_at: number }>(
           `SELECT provider_request_id, user_id, write_ahead_at FROM generation_intents
            WHERE resolved_at IS NULL AND provider_request_id IS NOT NULL
+             AND provider = 'fal'
              AND outcome IN ('provider_accepted','poll_uncertain','link_uncertain')
              AND write_ahead_at <= ? AND (last_polled_at IS NULL OR last_polled_at <= ?)
-           ORDER BY write_ahead_at LIMIT 50`, now - 2 * 60000, now - 5 * 60000,
+           ORDER BY COALESCE(last_polled_at, 0), write_ahead_at LIMIT 50`, now - 2 * 60000, now - 5 * 60000,
         ).toArray() };
       }
 
@@ -662,7 +724,7 @@ export class GenerationState extends DurableObject<Env> {
         const creditAction = String(input.creditAction || 'consumed').slice(0, 32);
         this.ctx.storage.sql.exec(
           `UPDATE generation_intents SET outcome = ?, failure_reason = ?, credit_action = ?, resolved_at = ?, resolution_source = ?
-           WHERE ${requestId ? 'provider_request_id = ?' : 'intent_id = ?'}`,
+           WHERE ${requestId ? 'provider_request_id = ?' : 'intent_id = ?'} AND resolved_at IS NULL`,
           outcome, reason, creditAction, now, String(input.resolutionSource || 'foreground').slice(0, 32), requestId || intentId || '',
         );
         return { ok: true };
@@ -837,6 +899,7 @@ export class GenerationState extends DurableObject<Env> {
         this.ctx.storage.sql.exec('DELETE FROM sessions WHERE user_id = ?', userId);
         this.ctx.storage.sql.exec('DELETE FROM auth_codes WHERE email = ?', user.email);
         this.ctx.storage.sql.exec('DELETE FROM jobs WHERE user_id = ?', userId);
+        this.ctx.storage.sql.exec("DELETE FROM entries WHERE key IN (SELECT 'official-output:' || request_id FROM generations WHERE user_id = ?)", userId);
         this.ctx.storage.sql.exec('DELETE FROM generations WHERE user_id = ?', userId);
         this.ctx.storage.sql.exec('DELETE FROM ledger WHERE user_id = ?', userId);
         this.ctx.storage.sql.exec('DELETE FROM payments WHERE user_id = ?', userId);
@@ -861,6 +924,7 @@ export class GenerationState extends DurableObject<Env> {
         ).toArray()[0];
         if (!generation) return { deleted: false, imageKey: null };
         this.ctx.storage.sql.exec('DELETE FROM generations WHERE request_id = ? AND user_id = ?', requestId, userId);
+        this.ctx.storage.sql.exec('DELETE FROM entries WHERE key = ?', `official-output:${requestId}`);
         return { deleted: true, imageKey: generation.image_key };
       }
 

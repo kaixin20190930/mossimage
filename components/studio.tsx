@@ -18,7 +18,7 @@ type ErrorCode =
   | 'generation_status_uncertain' | 'generation_submit_uncertain' | 'generation_poll_uncertain'
   | 'cooldown' | 'daily_budget_exhausted' | 'preview_attempt_limit'
   | 'account_frozen' | 'sign_in_required' | 'preview_limit' | 'preview_requires_account' | 'invalid_job'
-  | 'generation_unavailable' | 'unknown';
+  | 'generation_unavailable' | 'generation_paused' | 'unknown';
 
 type GenerationBody = {
   intentId?: string;
@@ -428,18 +428,18 @@ export function Studio() {
   }
 
   async function buyCreditPack() {
-    track('upgrade_pack_click', { plan: 'credit_pack' });
+    track('upgrade_pack_click', { plan: 'pack' });
     setCheckoutBusy(true);
     setError('');
     try {
       const response = await fetch('/api/billing/checkout/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: 'credit_pack' }),
+        body: JSON.stringify({ plan: 'pack' }),
       });
       const body = await response.json() as { url?: string; error?: string };
       if (body.url) {
-        track('checkout_open', { plan: 'credit_pack' });
+        track('checkout_open', { plan: 'pack' });
         window.location.assign(body.url);
         return;
       }
@@ -520,23 +520,23 @@ export function Studio() {
           <button type="button" className={model === 'sft' ? 'selected' : ''} aria-pressed={model === 'sft'} onClick={() => { setModel('sft'); setError(''); }}><span><strong>MOSS-Image SFT</strong><small>Hosted here · stronger text-led generation</small></span>{model === 'sft' && <Check size={14}/>}</button>
           <button type="button" className={model === 'base' ? 'selected' : ''} aria-pressed={model === 'base'} onClick={() => { setModel('base'); setError(''); }}><span><strong>MOSS-Image Base</strong><small>Foundation checkpoint · local setup</small></span>{model === 'base' && <Check size={14}/>}</button>
         </fieldset>
-        {model === 'base' && <div className="base-model-notice"><strong>Base runs locally.</strong><p>The fal.ai endpoint connected to this studio serves MOSS-Image SFT. Use the official Base weights with a matching ComfyUI workflow.</p><div><Link href="/guide/local-deploy/">Local install guide</Link><Link href="/workflows/">Download workflows</Link></div></div>}
+        {model === 'base' && <div className="base-model-notice"><strong>Base runs locally.</strong><p>The hosted endpoint connected to this studio serves MOSS-Image SFT. Use the official Base weights with a matching ComfyUI workflow.</p><div><Link href="/guide/local-deploy/">Local install guide</Link><Link href="/workflows/">Download workflows</Link></div></div>}
         <div className="tabs" aria-label="Prompt mode">
           <button type="button" aria-pressed={mode === 'text'} className={mode === 'text' ? 'active' : ''} onClick={() => setMode('text')}>Text to image</button>
           <button type="button" aria-pressed={mode === 'layout'} className={mode === 'layout' ? 'active' : ''} disabled={signedIn === false} title={signedIn === false ? 'Sign in to use JSON layout control' : undefined} onClick={() => setMode('layout')}><span className="code-icon">{'{ }'}</span> JSON layout <span className="tab-detail">Advanced</span></button>
         </div>
         <label className="field-label" htmlFor="prompt">{mode === 'text' ? 'Describe your image' : 'Define your layout'}<span>Make it yours.</span></label>
-        <div className="prompt-wrap"><textarea id="prompt" maxLength={6000} className={mode === 'layout' ? 'json-input' : ''} placeholder="A quiet little cabin, tucked into a moss-covered forest. Morning light, a little mist, a world of possibility…" value={mode === 'text' ? prompt : layout} onChange={event => { generationSource.current = 'manual'; if (mode === 'text') setPrompt(event.target.value); else setLayout(event.target.value); }}/><span className="char-count">{(mode === 'text' ? prompt : layout).length} / 6000</span></div>
+        <div className="prompt-wrap"><textarea id="prompt" maxLength={4000} className={mode === 'layout' ? 'json-input' : ''} placeholder="A quiet little cabin, tucked into a moss-covered forest. Morning light, a little mist, a world of possibility…" value={mode === 'text' ? prompt : layout} onChange={event => { generationSource.current = 'manual'; if (mode === 'text') setPrompt(event.target.value); else setLayout(event.target.value); }}/><span className="char-count">{(mode === 'text' ? prompt : layout).length} / 4000</span></div>
         <div className="prompt-ideas"><span>Try an idea</span>{examples.map(example => <button type="button" key={example.id} onClick={() => applyExample(example.id)}>{example.title}</button>)}</div>
         <fieldset className="size-options"><legend>Aspect ratio</legend>{Object.entries(sizes).map(([key, value]) => <button type="button" key={key} className={size === key ? 'selected' : ''} aria-pressed={size === key} disabled={signedIn === false && key !== 'square'} title={signedIn === false && key !== 'square' ? 'Sign in to unlock every canvas shape' : undefined} onClick={() => setSize(key as keyof typeof sizes)}><span className={`ratio-icon ${key}`}/><span>{value.label}<small>{value.ratio}</small></span>{size === key && <Check size={13}/>}</button>)}</fieldset>
         <button type="button" className="advanced" onClick={() => setAdvanced(!advanced)} aria-expanded={advanced}><SlidersHorizontal size={15}/> Advanced settings <span>{advanced ? '−' : '+'}</span></button>
-        {advanced && <div className="advanced-content"><label htmlFor="seed">Seed <small>Leave blank for a new variation.</small></label><input id="seed" inputMode="numeric" placeholder="Random" value={seed} onChange={event => setSeed(event.target.value)}/><p>1 image · {steps} steps · CFG {guidanceScale} · {signedIn === false ? '512 × 512 px free preview' : `${sizes[size].width} × ${sizes[size].height} px`}</p>{localOnlyPreset && <p className="preset-boundary"><strong>Hosted settings applied where supported.</strong> Shift and SLG belong to local ComfyUI workflows and are not sent to fal.ai.</p>}</div>}
+        {advanced && <div className="advanced-content"><label htmlFor="seed">Seed <small>Leave blank for a new variation.</small></label><input id="seed" inputMode="numeric" placeholder="Random" value={seed} onChange={event => setSeed(event.target.value)}/><p>1 image · {steps} steps · CFG {guidanceScale} · {signedIn === false ? '1024 × 1024 px free preview' : `${sizes[size].width} × ${sizes[size].height} px`}</p>{localOnlyPreset && <p className="preset-boundary"><strong>Hosted settings applied where supported.</strong> Shift and SLG belong to local ComfyUI workflows and are not sent to the hosted API.</p>}</div>}
         {previewExhausted && signedIn === false ? <div className="preview-signup-cta"><strong>Ready for more?</strong><span>Sign in by email for 3 starter images. No credit card required.</span><div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button><Link href="/pricing/">See pricing</Link></div></div> : <button type="button" className="generate" disabled={model === 'base' || busy || enabled !== true || (mode === 'text' ? prompt : layout).trim().length < 3} onClick={() => void generate()}>{busy ? <LoaderCircle className="spin" size={18}/> : <Sparkles size={18}/>} {model === 'base' ? 'Base requires local setup' : busy ? 'Creating your image…' : (mode === 'text' ? prompt : layout).trim().length < 3 ? 'Enter a prompt to generate' : signedIn === false && prompt === examples[0]?.prompt ? 'Generate bilingual menu preview' : signedIn === false ? 'Generate free preview' : 'Generate image'}</button>}
-        <div className="quota">{model === 'base' ? 'Base is not sent to the hosted SFT endpoint.' : enabled === null ? 'Checking studio availability…' : enabled ? (signedIn === false ? (previewExhausted ? 'Free preview used · Sign in for 3 starter images' : '1 free 512 × 512 text preview · No sign-in required') : remaining === null ? 'Checking your image credits…' : `${remaining} credits available`) : 'Preview mode · Image generation is not connected yet'}</div>
+        <div className="quota">{model === 'base' ? 'Base is not sent to the hosted SFT endpoint.' : enabled === null ? 'Checking studio availability…' : enabled ? (signedIn === false ? (previewExhausted ? 'Free preview used · Sign in for 3 starter images' : '1 free 1024 × 1024 text preview · No sign-in required') : remaining === null ? 'Checking your image credits…' : `${remaining} credits available`) : 'New generations are temporarily paused while the official provider connection is verified. Existing images remain available in your account.'}</div>
         {error && <p role="alert" className="error">{error}</p>}
       </div>
       <div className="preview-panel">
-        <div className="preview-top"><span><span className={`status-dot ${busy ? 'pulsing' : ''}`}/>{busy ? 'CREATING' : 'YOUR CANVAS'}</span><span>{signedIn === false ? '512 × 512 PREVIEW' : `${sizes[size].width} × ${sizes[size].height}`}</span></div>
+        <div className="preview-top"><span><span className={`status-dot ${busy ? 'pulsing' : ''}`}/>{busy ? 'CREATING' : 'YOUR CANVAS'}</span><span>{signedIn === false ? '1024 × 1024 PREVIEW' : `${sizes[size].width} × ${sizes[size].height}`}</span></div>
         <div className="canvas" aria-live="polite">
           {image ? <img src={image} alt="Your MOSS-Image generation"/> : <div className="empty-canvas example-canvas"><Image className="empty-preview-image" src={examples[0].src} alt="Example MOSS-Image output" fill sizes="(max-width: 760px) 100vw, 50vw" priority/><div className="empty-example-card"><span className="canvas-note">REAL EXAMPLE OUTPUT</span><h2>Start with a prompt<br/><em>that already works.</em></h2><p>{prompt === examples[0].prompt ? 'This bilingual menu prompt is already filled in below. Edit it or generate the preview.' : 'Load this bilingual menu example, then make it your own.'}</p><button type="button" onClick={() => applyExample(examples[0].id)}>{prompt === examples[0].prompt ? 'Loaded in prompt' : 'Use this example'}</button></div></div>}
           {busy && <div className="loading-overlay"><LoaderCircle className="spin"/><p>{status}</p></div>}

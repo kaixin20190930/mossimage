@@ -31,7 +31,7 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
     modules: true, script: await readFile(join(temp,'worker.mjs'), 'utf8'), compatibilityDate: '2026-10-21', compatibilityFlags: ['nodejs_compat'],
     durableObjects: { GENERATION_STATE: { className: 'TestState', useSQLite: true } },
     durableObjectsPersist: join(temp,'state'), outboundService,
-    bindings: { APP_SECRET: 'test-secret-32-characters-long-123456789', FAL_KEY: 'fake-key-for-mocked-test', APP_ORIGIN: 'https://mossimage.run', GENERATION_ENABLED: 'true', DAILY_PIXEL_LIMIT: '3000000', AUTH_ENABLED: 'true' },
+    bindings: { APP_SECRET: 'test-secret-32-characters-long-123456789', FAL_KEY: 'fake-key-for-mocked-test', APP_ORIGIN: 'https://mossimage.run', GENERATION_ENABLED: 'true', ACCEPT_NEW_GENERATIONS: 'true', GENERATION_PROVIDER: 'fal', DAILY_PIXEL_LIMIT: '3000000', AUTH_ENABLED: 'true' },
   });
   options.resourcePersistencePath = join(temp, 'state');
   let mf = new Miniflare(options);
@@ -271,6 +271,41 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
       await call('/auth/request',{email,codeHash:secondCode,owner});
       const registeredAgain=await call('/auth/verify',{email,codeHash:secondCode,userId,sessionHash:secondSession});
       assert.equal(registeredAgain.account.starterCredits,0);
+    });
+    await t.test('official dispatch is claimed once and refunded previews do not replenish its cost budget',async()=>{
+      const call=ledger('official-budget');
+      await call('/test-clock',Date.parse('2026-12-16T10:00:00Z'));
+      const submit=async(n:number)=>{
+        const reservationId=n.toString(16).padStart(32,'0');
+        const intentId=`00000000-0000-4000-8000-${n.toString().padStart(12,'0')}`;
+        const requestId=`moss-${n}`;
+        const result=await call('/reserve',{owner:n.toString(16).padStart(64,'0'),pixels:262144,reservationId,intentId});
+        assert.equal(result.allowed,true);
+        await call('/submission/link',{intentId,reservationId,requestId,provider:'moss',preview:true,prompt:'A menu',mode:'text',size:'square'});
+        return requestId;
+      };
+      for(let n=1;n<=20;n++){
+        const requestId=await submit(n);
+        assert.deepEqual(await call('/official/claim',{requestId}),{claimed:true});
+        assert.deepEqual(await call('/official/claim',{requestId}),{claimed:false});
+        await call('/preview/refund',{requestId});
+      }
+      const requestId=await submit(21);
+      assert.deepEqual(await call('/official/claim',{requestId}),{claimed:false,budgetExceeded:true});
+      const userId='d'.repeat(64),email='budget@example.com',codeHash='c'.repeat(64),sessionHash='e'.repeat(64);
+      await call('/auth/request',{email,codeHash,owner});
+      await call('/auth/verify',{email,codeHash,userId,sessionHash});
+      await call('/billing/event',{eventId:'evt_paid_budget',action:'pack',userId,paymentId:'pi_budget'});
+      // Spend starter credits first, so this reservation uses purchased credit.
+      for(let n=0;n<3;n++){
+        await call('/test-clock',Date.parse('2026-12-16T10:00:00Z')+(n+1)*31000);
+        assert.equal((await call('/reserve',{owner,userId,pixels:262144})).allowed,true);
+      }
+      await call('/test-clock',Date.parse('2026-12-16T10:03:00Z'));
+      const id='00000000-0000-4000-8000-000000000099',res='f'.repeat(32);
+      assert.equal((await call('/reserve',{owner,userId,pixels:262144,intentId:id,reservationId:res})).allowed,true);
+      await call('/submission/link',{intentId:id,reservationId:res,requestId:'moss-paid',provider:'moss',prompt:'A menu',mode:'text',size:'square'});
+      assert.deepEqual(await call('/official/claim',{requestId:'moss-paid'}),{claimed:true});
     });
     await t.test('poll lease, result cache and one-hour expiry',async()=>{
       const call=ledger('cache');const now=Date.now();await call('/test-clock',now);

@@ -2,11 +2,24 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 export type Settings = {
   FAL_KEY?: string; APP_SECRET?: string; APP_ORIGIN?: string;
-  GENERATION_ENABLED?: string; LOCAL_DEV?: string; AUTH_ENABLED?: string;
+  GENERATION_ENABLED?: string; ACCEPT_NEW_GENERATIONS?: string;
+  GENERATION_PROVIDER?: string; MOSS_API_KEY?: string;
+  LOCAL_DEV?: string; AUTH_ENABLED?: string;
 };
 export function configured(env: Settings) {
-  return env.GENERATION_ENABLED === 'true' && !!env.FAL_KEY &&
+  const provider = env.GENERATION_PROVIDER === 'moss' ? 'moss' : 'fal';
+  const providerReady = provider === 'moss' ? !!env.MOSS_API_KEY : !!env.FAL_KEY;
+  return env.GENERATION_ENABLED === 'true' && providerReady &&
     (env.APP_SECRET?.length ?? 0) >= 32 && !!env.APP_ORIGIN;
+}
+export function appConfigured(env: Settings) {
+  return env.GENERATION_ENABLED === 'true' && (env.APP_SECRET?.length ?? 0) >= 32 && !!env.APP_ORIGIN;
+}
+export function acceptingGenerations(env: Settings) {
+  return configured(env) && env.ACCEPT_NEW_GENERATIONS === 'true';
+}
+export function generationProvider(env: Settings): 'fal' | 'moss' {
+  return env.GENERATION_PROVIDER === 'moss' ? 'moss' : 'fal';
 }
 export function secret(env: Settings) {
   if (!env.APP_SECRET || env.APP_SECRET.length < 32) throw new Error('Missing application secret');

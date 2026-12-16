@@ -7,11 +7,11 @@ export const sizes = {
 } as const;
 export const generationSchema = z.object({
   intentId: z.string().uuid().optional(),
-  prompt: z.string().trim().min(3, 'Describe your image in at least 3 characters.').max(6000),
+  prompt: z.string().trim().min(3, 'Describe your image in at least 3 characters.').max(4000),
   size: z.enum(['square', 'portrait', 'landscape']),
   mode: z.enum(['text', 'layout']),
   seed: z.number().int().min(0).max(2147483647).optional(),
-  // These are the two sampling controls exposed by the hosted fal.ai API.
+  // These are the two sampling controls exposed by the hosted generation API.
   // Narrow bounds keep shared URLs from becoming unbounded compute requests.
   guidanceScale: z.number().min(1).max(6).optional(),
   steps: z.number().int().min(4).max(50).optional(),

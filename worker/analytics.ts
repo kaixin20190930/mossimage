@@ -21,7 +21,7 @@ const eventSchema = z.object({
   event: z.enum(events),
   visitorId: z.string().uuid(),
   properties: z.object({
-    plan: z.enum(['credit_pack', 'monthly', 'annual']).optional(),
+    plan: z.enum(['pack', 'credit_pack', 'monthly', 'annual']).optional(),
     mode: z.enum(['text', 'layout']).optional(),
     size: z.enum(['square', 'portrait', 'landscape']).optional(),
     errorCode: z.enum([
@@ -31,7 +31,7 @@ const eventSchema = z.object({
       'generation_submit_uncertain', 'generation_poll_uncertain',
       'cooldown', 'daily_budget_exhausted', 'preview_attempt_limit',
       'account_frozen', 'sign_in_required', 'invalid_job',
-      'generation_unavailable', 'preview_limit', 'preview_requires_account', 'unknown',
+      'generation_unavailable', 'generation_paused', 'preview_limit', 'preview_requires_account', 'unknown',
     ]).optional(),
     source: z.enum(['default', 'example', 'quick_start', 'shared', 'manual']).optional(),
     example: z.string().regex(/^[a-z0-9-]{1,64}$/).optional(),
@@ -67,6 +67,9 @@ export async function analyticsSummary(request: Request, env: Env) {
     return Response.json({ error: 'Not authorized.' }, { status: 403 });
   }
   const days = Math.floor(Math.min(90, Math.max(1, Number(new URL(request.url).searchParams.get('days')) || 30)));
+  if (new URL(request.url).searchParams.get('review') === 'legacy') {
+    return Response.json(await stateCall(env, '/intent/review-list', {}), { headers: { 'Cache-Control': 'no-store' } });
+  }
   return Response.json(await stateCall(env, '/analytics/summary', { days }), {
     headers: { 'Cache-Control': 'no-store' },
   });

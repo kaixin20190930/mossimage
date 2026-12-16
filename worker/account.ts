@@ -41,7 +41,8 @@ export async function account(request: Request, env: Env) {
   const current = authConfigured(env) ? await sessionAccount(request, env) : null;
   return Response.json({
     authEnabled: authConfigured(env),
-    paymentsEnabled: paymentsConfigured(env),
+    paymentsEnabled: acceptingCheckouts(env),
+    billingManagementEnabled: paymentsConfigured(env),
     account: current,
   }, { headers: { 'Cache-Control': 'no-store' } });
 }
@@ -114,4 +115,8 @@ export function paymentsConfigured(env: Env) {
   return !!env.STRIPE_SECRET_KEY && !!env.STRIPE_WEBHOOK_SECRET &&
     !!env.STRIPE_PRICE_CREDIT_PACK_30 && !!env.STRIPE_PRICE_PRO_MONTHLY_80 &&
     !!env.STRIPE_PRICE_PRO_ANNUAL_800;
+}
+
+export function acceptingCheckouts(env: Env) {
+  return paymentsConfigured(env) && env.ACCEPT_NEW_CHECKOUTS === 'true';
 }

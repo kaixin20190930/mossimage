@@ -1,5 +1,11 @@
 # Wrangler local-only secrets. Copy to .dev.vars. Never commit .dev.vars.
 FAL_KEY=""
+MOSS_API_KEY=""
+GENERATION_PROVIDER="moss"
+MOSS_MODEL_ID="moss-image-sft-1.0"
+ACCEPT_NEW_GENERATIONS="false"
+ACCEPT_NEW_CHECKOUTS="false"
+FREE_DAILY_CALL_LIMIT="20"
 APP_SECRET=""
 APP_ORIGIN="http://127.0.0.1:3007"
 GENERATION_ENABLED="false"
