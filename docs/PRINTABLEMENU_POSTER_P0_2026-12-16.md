@@ -16,3 +16,11 @@ The first release uses a cream-and-green flat poster design. Outputs still requi
 - No paid image was generated and no Checkout/payment was exercised for this frontend handoff. The official generation backend was accepted separately earlier on December 16.
 
 PrintableMenu changes are in the sibling project `../Menu/src/app.js` and `../Menu/src/menu-poster.js`. That repository has no initial commit or remote, so its existing project files are not included in the MossImage commit.
+
+## Production release
+
+- MossImage source commit `207b93d`, Worker version `8a331e57-7f0d-4790-b786-cf56aedc5957`.
+- PrintableMenu Worker version `7a875c59-d548-4309-b739-4de42d17f3e5`.
+- Live browser acceptance followed `/?template=classic` → two selected dishes → MossImage. Restaurant name and the $5.50/$4.50 prices were present in the prompt; Generate free preview was enabled. No generation request was submitted.
+- Clicking Return to PrintableMenu reopened `/?template=classic#menu-editor` with the Juniper Café draft intact.
+- Production config remained generation enabled, payments enabled, provider moss, anonymous limit one.
