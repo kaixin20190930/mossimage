@@ -6,7 +6,12 @@ import { contentLastModified } from '@/lib/content-dates';
 import { landingPages, publishedIsoDate } from '@/lib/landing-pages';
 import { breadcrumbStructuredData, JsonLd } from '@/lib/structured-data';
 
-const page = landingPages.baseVsSft;
+const page = {
+  ...landingPages.baseVsSft,
+  title: 'MOSS Image Base vs SFT — Which Model Should You Use?',
+  description: 'Compare MOSS Image Base and SFT for image generation, text rendering, JSON layouts, and local workflows. Choose a model and try SFT online.',
+  heading: 'MOSS Image Base vs SFT: Which Model Should You Use?',
+};
 const canonical = 'https://mossimage.run/compare/base-vs-sft/';
 const modifiedDate = contentLastModified['compare/base-vs-sft'];
 
@@ -15,16 +20,17 @@ export const metadata: Metadata = {
   description: page.description,
   alternates: { canonical: '/compare/base-vs-sft/' },
   openGraph: { ...defaultOpenGraphImage, title: page.title, description: page.description, url: '/compare/base-vs-sft/', type: 'article' },
+  twitter: { card: 'summary_large_image', title: page.title, description: page.description },
 };
 
 const sections = [
   { id: 'answer', title: 'The short answer' },
   { id: 'comparison', title: 'Base vs SFT at a glance' },
+  { id: 'choose', title: 'Which model should you use?' },
   { id: 'fixing-sft-vertical-stripes', title: 'Fixing SFT vertical stripes' },
   { id: 'test-protocol', title: 'Run a controlled comparison' },
   { id: 'community-notes', title: 'Community findings' },
   { id: 'comfyui', title: 'Switching in ComfyUI' },
-  { id: 'choose', title: 'Which model should you use?' },
 ] as const;
 
 export default function BaseVsSftPage() {
@@ -59,13 +65,17 @@ export default function BaseVsSftPage() {
       intro="Base preserves the foundation checkpoint for evaluation, LoRA training, and custom post-training. SFT starts from Base and adds supervised fine-tuning for a more ready-to-use generation experience. Both support natural-language prompts, tag sequences, bilingual text, and JSON layouts."
       sections={sections}
       bottomLink={{ href: '/compare/', label: 'All comparisons' }}
-      publishedDate="October 23, 2026 · Updated November 7, 2026"
+      publishedDate="October 23, 2026 · Updated December 17, 2026"
     >
       <section id="answer">
         <h2>The short answer</h2>
         <div className="callout">
           <strong>Choose SFT for direct image generation. Choose Base when you want the un-post-trained foundation checkpoint for evaluation, LoRA training, or your own tuning work.</strong>
           <p>SFT uses the same architecture and inference pipeline as Base. It is a supervised fine-tuned descendant rather than a separate model family.</p>
+        </div>
+        <div className="related-links">
+          <Link href="/?model=sft#studio">Try SFT online</Link>
+          <Link href="/guide/local-deploy/">Set up Base locally</Link>
         </div>
         <p>Searches for “MOSS-Image SFT vs Base,” “Base or SFT,” and “Base vs SFT” all refer to these two checkpoints in the same MOSS-Image model family.</p>
         <p>OpenMOSS shows SFT producing clearer text grouping and a more organized whiteboard layout in its published comparison. That is useful evidence for that example, not a promise that SFT wins every prompt. Test the scenes, lettering, and layouts that matter to your work.</p>
@@ -87,6 +97,20 @@ export default function BaseVsSftPage() {
           </table>
         </div>
         <p className="small-note">JSON layout control is shared by both checkpoints. It is not an SFT-only feature.</p>
+      </section>
+
+      <section id="choose">
+        <h2>Which model should you use?</h2>
+        <p>Start with SFT for menu concepts, event posters, and product-label visuals, especially when text grouping and organized layouts matter. Proofread generated wording and prices before publishing. The online studio on this site uses the hosted SFT endpoint, so it is the fastest way to test prompts without managing weights or a GPU.</p>
+        <p>Start with Base if your goal is to train a LoRA, benchmark the foundation checkpoint, or build your own post-training process. Base retains the pre-post-training model behavior and requires careful inference settings, which makes it useful for customization rather than the simplest default.</p>
+        <p>This site generates with SFT through the official MOSS API. Base is available through local workflows; it is not offered as an online generation option here.</p>
+        <div className="related-links">
+          <Link href="/?model=sft#studio">Try SFT online</Link>
+          <Link href="/guide/local-deploy/">Set up Base locally</Link>
+          <Link href="/moss-image-edit/">Compare image editing workflows</Link>
+          <Link href="/comfyui/">Run MOSS-Image with ComfyUI</Link>
+          <Link href="/troubleshooting/">Troubleshoot a local result</Link>
+        </div>
       </section>
 
       <section id="fixing-sft-vertical-stripes">
@@ -150,19 +174,7 @@ export default function BaseVsSftPage() {
         <p>Do not move between native and plugin workflows by changing only the loader node. The official ComfyUI guide says their loader nodes are not interchangeable and the native path uses a different timestep multiplier. Import the matching workflow, then compare checkpoints with the same prompt, dimensions, seed, sampler, and step count.</p>
       </section>
 
-      <section id="choose">
-        <h2>Which model should you use?</h2>
-        <p>Start with SFT if you want to generate finished images now, especially when text grouping and organized layouts matter. The online studio on this site uses the hosted SFT endpoint, so it is the fastest way to test prompts without managing weights or a GPU.</p>
-        <p>Start with Base if your goal is to train a LoRA, benchmark the foundation checkpoint, or build your own post-training process. Base retains the pre-post-training model behavior and requires careful inference settings, which makes it useful for customization rather than the simplest default.</p>
-        <p>Use the two studio links below to open the matching model state. SFT can generate online; Base opens its local-install path because this site&apos;s hosted fal.ai endpoint serves SFT.</p>
-        <div className="related-links">
-          <Link href="/?model=sft#studio">Open with SFT</Link>
-          <Link href="/?model=base#studio">Open Base local setup</Link>
-          <Link href="/moss-image-edit/">Compare image editing workflows</Link>
-          <Link href="/comfyui/">Run MOSS-Image with ComfyUI</Link>
-          <Link href="/troubleshooting/">Troubleshoot a local result</Link>
-        </div>
-      </section>
+
 
       <section className="sources">
         <h2>Official sources</h2>

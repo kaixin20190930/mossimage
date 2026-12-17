@@ -12,7 +12,7 @@ export const contentLastModified: Record<string, string> = {
   'guide/json-layout': '2026-11-19',
   'json-layout': '2026-11-19',
   'moss-image-ai': '2026-10-26',
-  'compare/base-vs-sft': '2026-11-07',
+  'compare/base-vs-sft': '2026-12-17',
   'compare/flux': '2026-10-31',
   free: '2026-10-26',
   'chinese-ai-image-generator': '2026-11-07',
