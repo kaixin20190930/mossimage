@@ -48,7 +48,7 @@ export const contentLastModified: Record<string, string> = {
   presets: '2026-11-19',
   'presets/photoreal': '2026-10-28',
   'presets/poster': '2026-10-28',
-  'presets/menu': '2026-10-28',
+  'presets/menu': '2026-12-17',
   'presets/product-label': '2026-10-28',
   'presets/infographic': '2026-10-31',
   'presets/quote-card': '2026-10-31',
