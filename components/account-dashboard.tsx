@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 type Account = {
-  email: string; plan: string; starterCredits: number; subscriptionCredits: number;
+  frozen?: boolean; email: string; plan: string; starterCredits: number; subscriptionCredits: number;
   packCredits: number; subscriptionExpires: number | null; stripeCustomerId: string | null;
 };
 type Generation = {
@@ -14,6 +14,7 @@ type Generation = {
 };
 type Ledger = { id: number; kind: string; bucket: string; delta: number; created: number };
 type Dashboard = {
+  paymentsEnabled?: boolean; pendingJobs?: number; paymentPending?: boolean;
   account: Account | null; generations: Generation[]; ledger: Ledger[];
   billing: {
     subscription: { plan: string; status: string; period_end: number | null } | null;
@@ -23,7 +24,7 @@ type Dashboard = {
 };
 
 const labels: Record<string, string> = {
-  generation_reserved: 'Image generation', generation_refunded: 'Generation credit restored',
+  starter_granted: 'Starter credits', generation_reserved: 'Image generation', generation_refunded: 'Generation credit restored',
   credit_pack: 'Credit pack purchased', subscription_start: 'Subscription started',
   subscription_renew: 'Subscription renewed', payment_refunded: 'Payment refunded',
 };
@@ -40,7 +41,11 @@ export function AccountDashboard() {
     if (!response.ok) { setError('Your account could not be loaded. Please try again.'); return; }
     setData(await response.json() as Dashboard);
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    window.addEventListener('moss-account-change',load);
+    return () => window.removeEventListener('moss-account-change',load);
+  }, [load]);
 
   const credits = useMemo(() => data?.account
     ? data.account.starterCredits + data.account.subscriptionCredits + data.account.packCredits : 0, [data]);
@@ -90,7 +95,9 @@ export function AccountDashboard() {
     <section className={`account-credit-card ${credits < 5 ? 'low' : ''}`} id="credits">
       <div><span>Remaining credits</span><strong>{credits}</strong><small>{data.account.plan === 'free' ? 'Free account' : `${data.account.plan} plan`}</small></div>
       <dl><div><dt>Subscription</dt><dd>{data.account.subscriptionCredits}</dd></div><div><dt>Starter</dt><dd>{data.account.starterCredits}</dd></div><div><dt>Credit pack</dt><dd>{data.account.packCredits}</dd></div></dl>
-      {credits < 5 && <Link href="/pricing/">{credits === 0 ? 'Choose a plan to continue' : 'Credits are running low — add more'}</Link>}
+      {data.paymentPending ? <span>Payment received. We’re checking your credits.</span>
+        : data.pendingJobs && !credits ? <span>Credit reservation under review.</span>
+        : data.paymentsEnabled && !data.account.frozen && credits < 5 && <Link href="/pricing/">{credits === 0 ? 'Choose a plan to continue' : 'Credits are running low — add more'}</Link>}
     </section>
 
     <section className="account-section" id="images"><div className="account-section-heading"><div><span className="eyebrow">MY IMAGES</span><h2>Your recent generations</h2></div><span>{data.generations.length} saved</span></div>

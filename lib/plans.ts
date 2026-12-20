@@ -60,7 +60,7 @@ export const pricingPlans = [
     description: 'Eighty image credits each month, with one-cycle rollover up to 160 credits.',
     features: ['One-cycle rollover', 'Higher generation limits', 'Cancel renewal anytime', 'Pack credits stay separate'],
     cta: 'Choose Monthly',
-    badge: 'MOST POPULAR',
+    badge: '',
     billing: 'monthly',
   },
   {

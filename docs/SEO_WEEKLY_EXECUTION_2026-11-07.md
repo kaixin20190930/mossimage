@@ -129,3 +129,73 @@ The user's latest request authorizes a narrow content follow-up to the earlier f
 Keep the November 29 and December 2 schedules and their fixed metrics unchanged. The user's additional targets (Control >=10 weekly impressions, comparison second click, troubleshooting >=3 weekly clicks and CTR >=2.5%, one prompt-guide variant in top5) are secondary observations, not replacements for the previously agreed targets (including troubleshooting >=8). A query family impression target needs a fixed filter and complete query/page data. Report first observable exposure separately from the >=10 threshold, label small samples inconclusive, and never treat discovery without a crawl as proof of a content defect. No new automation is created by this follow-up.
 
 Validation: 12 content tests and both TypeScript checks passed; the static build generated 60 pages. Changes remain static content, with stable map keys and unique fragment targets; the three map types without new H3 detail retain their existing fragments. No new client dependency, runtime feature, GPU test, paid generation, pricing/upgrade copy, or refund action was introduced.
+
+## November 30 duplicate-work and freeze audit
+
+The latest user instruction requires avoiding completed work and further rewrites before mature data. Checked the current clean source at `91ae9fe`, production HTTP responses and existing review definitions. This is an execution audit, not a new content release or a fresh GSC performance report.
+
+| Proposed action | Verified state and current decision |
+| --- | --- |
+| Base/SFT title, four keyword-order headings and three inbound links | The title already includes Base vs SFT; the page explains the alternative search word orders. Turbo and Edit already link directly to compare, and the guide directory lists it. Do not add four sections for the same intent or duplicate links. Further ranking experiments wait for review evidence. |
+| Legacy Base/SFT URL cleanup | Production remains `308 -> /compare/base-vs-sft/`; destination returns 200 and self-canonical. The November 27 audit already read the complete November 18–24 window: old guide 0 clicks / 0 impressions, compare 2 / 156. Those are dated observations, not November 30 live GSC counts. No redirect change. |
+| Add mossimagecontrol to Control title/H1 | Deferred. A node name does not by itself establish that the seven community edit LoRAs satisfy that query. Verify query-to-page intent and the native control workflow before considering search-copy changes; retain current title/H1 meanwhile. |
+| Add Edit HQ v5 | Already present on production: original/HQ selection, exact v5 files, two loader formats, folders, edit format and downloads. Do not duplicate the section. Additional training-design details remain deferred. |
+| Expand Color/Depth Control | Existing page already has depth details and a separate official-versus-community mechanism comparison. A more detailed native control workflow would be additional scope; defer until the current page's discovery and mature data are reviewed. No duplicate depth H3 or keyword-count quota. |
+| Three Control inbound links | Production ComfyUI, Turbo and Edit pages already link to Control; training also links there. Preserve useful varied anchors. |
+| JSON title rewrite | Current guide returns 200 with self-canonical; former blog returns 301 to it. Keep title during measurement. A small zero-click query sample alone does not establish a title defect. |
+| Settings/training links to Turbo | Both production pages already link to Turbo. Do not add duplicate exact-match links. |
+| Read unindexed URL examples | Completed in the November 27 read-only audit. Four crawled-not-indexed entries are the two downloadable workflow JSON assets with HTTP/HTTPS variants. Three discovered examples were training, enhancer and early access. Snapshot dates differ from per-URL inspection dates; do not infer content rejection or claim these are today's live statuses. |
+
+Production checks on November 30 also confirmed 200/self-canonical for Control, Edit, Settings, training, Turbo, ComfyUI and JSON guide. The existing November 29 and December 2 review definitions were inspected without alteration or duplication. The former's completion is not claimed here; its fixed November 20–26 window remains its assigned scope. The December 2 task retains November 23–29 versus November 15–21, final-data and pagination gates, four agreed metrics, deferral rules and anomaly-only notifications. Preserve the November 24 mixed-release annotation and the later 28-day acceptance task.
+
+Outcome: no additional public page changes, metadata dates, code, redirects, tests, builds or deployment. Only this audit record was appended. Resume implementation only for a verified technical defect or a concrete follow-up supported by complete data; missing data and small samples do not authorize another rewrite.
+
+<a id="commercial-fix-20261220"></a>
+
+## December 20 commercial repair — local acceptance complete
+
+**12 月 20 日更新**　已按最新指示提前完成两天范围内的 P0 与小范围 P1，本地验收和生产只读核对见[商业化交付记录](MOSSIMAGE_COMMERCIAL_HANDOFF_2026-12-20.md)。尚未发布。12 月 24 日 10:00 原任务已更新为全站商业化与 PrintableMenu 联合复盘，零引流仍核对全站分布。1 月 14 日 23:00 Base/SFT 观察不变。发布后 14 天按真实切换时间另算。MI-1 不并入。
+
+### 原始交接与冻结记录（以下为此前方案）
+
+本节作为原任务的最新商业化排期，保留前文历史和未提交内容。[完整两天需求](MOSSIMAGE_COMMERCIAL_FIX_PRD_2026-12-20.md)与[专项检查全文](MOSSIMAGE_COMMERCIAL_AUDIT_2026-12-20.md)已落库，证据链接指向原始材料或现有仓库文件，不复制原始数据。[两站策略](TWO_PRODUCT_STRATEGY_2026-12-17.md)和[现有账务方案](BILLING_IMPLEMENTATION.md)提供反向索引。数据为 12 月 20 日来源快照，本轮未访问生产或重新核实。
+
+### 冻结和授权门槛
+
+- 维持北京时间 12/24 10:00 PrintableMenu 原复盘、次年 1/14 23:00 Base/SFT 原复盘及各自固定窗口、测试排除、归因局限和冻结范围，不改定时任务。
+- 12/24 复盘只提供判断，不自动授权开始开发。以下 D1/D2 是后续明确获准实施后的两个工作日，不是承诺的日历日期；在重叠冻结期内开工仍需明确的窄范围例外授权，否则继续冻结。
+- 本轮只更新文档与排期，不改页面、代码、配置、生产、埋点、余额、价格，不真实发信、不生成或扣费、不提交推送或部署。
+- [MI-1](MOSSIMAGE_POSTER_DELIVERY_PRD_2026-12-18.md)仍在独立待办，12/24 后另决定，不并入此版本。不扩模型、编辑器、会员体系、跨站统一登录、设备指纹或人工审核队列。
+
+### 唯一一轮，最多 16 人时，含验收与回退
+
+| 日程 | 人时 | 优先级与交付 | 完成门槛 |
+|---|---:|---|---|
+| D1 | 3h | P0-A：首页价卡、价格页及预览卡选包共用登录续接；JSON/输入/模式保留 | 白名单短期意图；成功登录后展示原方案，由用户确认才创建结账；普通登录不自动生成 |
+| D1 | 2h | P0-B：账户余额状态、补查成功及移动操作区 | 零余额首次进入不发无效生成；待核不冒充耗尽；下载与结果保留；390×844 主操作可达 |
+| D1 | 2h | P0-C：发放幂等与聚合识别，只接旁路 would_hold | 复用用户、删除身份和账本；不因新字段向旧账号补送；不改已有权益 |
+| D1 | 1h | 登录、关闭、刷新、切号、余额边界自查 | 登录前后模式一致，跨账号无旧草稿泄漏，未确认零结账 |
+| D2 | 2h | P0-C：重复赠额候选、共享网络保护和关闭策略验收 | 证据不足保持仅记录；IP 相同不单独拦；不追扣、不永久写零，策略可独立关闭 |
+| D2 | 2h | P0-D：支付真值、关键测量、旧额度只读清算摘要 | 回跳不计收入；支付对象/权益幂等；匹配商户只读核对或明确缺数；旧任务不重投、不补额 |
+| D2 | 1h | P1：仅在 P0 全过且有余量时修折叠跳转、现有试用入口及无成交依据的 MOST POPULAR | 复用内容和能力；无新 Price、页面或复杂交互；不足先砍 |
+| D2 | 3h | 离线回归、桌面/手机验收、降级、回退说明和复盘查询 | 没有重复结账/发额、隐私或权益问题；明确未验证项、实际工时及回退版本 |
+| 合计 | **16h** | **不另开任务，不自动延长第三天** | **P0 未可靠通过则不发相关改动，记录阻塞并停止** |
+
+时间不足依次删 P1、非必要测量/文案、主动限领。支付与赠额幂等、用户权益、隐私和必要回归不能删减。每日 20 次免费调度预算、现有三档套餐及官方 SFT 保持不变；调度次数不等于成功图数。小额 $2.99/8 张只保留为未来候选，不创建 Price、不做价格实验。
+
+### 复用已有工作，避免重复实施
+
+- 官方 API 迁移、生成队列/恢复、R2、历史、下载、账本、账户删除身份、Checkout/webhook 幂等均先核对现有实现，只修差异，不重建。
+- 菜单双向入口已通，反向入口 `91378a3` 不重做；支付订阅 `8388d3a` 作为已记录配置事实，不重建 webhook 或改变订阅。本次专项仍未独立复核正式商户及真实投递，历史配置验收不能替代新快照的交易证据。
+- 原七日 PrintableMenu 引荐归因保持；Base/SFT 页及其 28 天观察保持。最小测量复用现有事件/报表，保留旧口径、标版本切换日，不能把首页全部出图归给教程。
+- 旧 fal 75 笔（41 匿名、34 starter 预扣；付费预扣 0）继续沿用原核账清单，本轮仅只读分已交付/明确未交付/未知。补偿另获授权后才按原预扣唯一键幂等恢复；匿名不补到登录账户，未知不重跑。
+
+### 未解决项与验收限制
+
+1. 赠额集中于两个浏览器标识，但无法确认个人违规；测试、共用设备、共享网络和切号均可能。识别先旁路，不实施仅按 IP 的硬拦截；待发/已发不能可靠区分时禁止主动冷却。
+2. 6 个标识 15 次选包不等于 6 个买家登录失败，未支付回跳也不是成交。应用支付表为零不能证明 Stripe 故障；正式商户归属、三档 Price、投递与实际权益须按匹配商户证据核对，不借其他商户数据。
+3. 来源快照中恢复后 19 请求、17 成功、2 已返与前端 57→10→8、筛选后 55→9→7 分母不同；账号、网络、浏览器、订单分表，禁止混算。没有可信下载完成记录，不能声称用户已保存图片。
+4. 旧 starter 占用与真实耗尽必须分开，暂不可判时保守展示核查状态，不以购买替代应有权益，也不承诺返还日期。
+5. 报告中的模拟用例不代表真实发信、正式商户扣款或生产投递通过。实现后的必要测试使用隔离模拟，不发真实邮件、不付款、不使用生产密钥跑用例；缺数据明确未知。
+
+后续若获准上线，在原复盘中增加一次上线后第 14 天的只读评估口径，**本次不建立或修改任何定时任务**。报告全部、排除明确测试、再排除重复赠额候选三组及 UTC 窗口。筛选后首图成功标识不足 20 个则不追加开发；达到 20 仍无主动耗尽后继续或选包则暂停扩付费功能；有选包无结账只修中断步骤；至少 2 个独立非测试买家且计入免费调用等直接成本后贡献为正，才讨论扩大投入。这些是成本控制门槛，不是统计显著性或市场验证。

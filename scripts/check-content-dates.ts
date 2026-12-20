@@ -20,8 +20,17 @@ if (commitCount < 2) {
 const changed = new Set(git(['diff', '--name-only', 'HEAD^', 'HEAD']).split('\n').filter(Boolean));
 const commitDate = git(['show', '-s', '--format=%cs', 'HEAD']);
 const stale: string[] = [];
+// Privacy and Terms share a route file. Compare their own content blocks.
+function policyBlock(rev: string, route: string) {
+  const page = git(['show', rev + ':app/[...slug]/page.tsx']);
+  return page.split('\n  ' + route + ': {')[1]?.split('\n  },')[0];
+}
 
 for (const [route, sources] of Object.entries(contentSourceFiles)) {
+  if ((route === 'terms' || route === 'privacy') && changed.has('app/[...slug]/page.tsx')) {
+    const current = policyBlock('HEAD', route);
+    if (current && current === policyBlock('HEAD^', route)) continue;
+  }
   if (sources.some(source => changed.has(source)) && contentLastModified[route] !== commitDate) {
     stale.push(`/${route}: expected ${commitDate}, found ${contentLastModified[route] || 'no explicit date'}`);
   }

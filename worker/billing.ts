@@ -6,7 +6,10 @@ import { verifyStripeSignature } from './stripe-signature';
 import { printableMenuReferral } from './referral';
 
 type Plan = 'pack' | 'monthly' | 'annual';
-const checkoutSchema = z.object({ plan: z.enum(['pack', 'monthly', 'annual']) }).strict();
+const checkoutSchema = z.object({ plan: z.enum(['pack', 'monthly', 'annual']),
+  attempt: z.string().uuid().optional(), entry: z.enum(['home','pricing','preview','empty']).optional(),
+  accountId: z.string().optional(),
+}).strict();
 
 const catalog: Record<Plan, { envKey: keyof Env; mode: 'payment' | 'subscription' }> = {
   pack: { envKey: 'STRIPE_PRICE_CREDIT_PACK_30', mode: 'payment' },
@@ -18,12 +21,13 @@ function sameOrigin(request: Request, env: Env) {
   return request.headers.get('origin') === env.APP_ORIGIN;
 }
 
-async function stripe(env: Env, path: string, form: URLSearchParams) {
+async function stripe(env: Env, path: string, form: URLSearchParams, idempotencyKey?: string) {
   const response = await fetch(`https://api.stripe.com/v1/${path}`, {
     method: 'POST',
     headers: {
       Authorization: `Basic ${Buffer.from(`${env.STRIPE_SECRET_KEY}:`).toString('base64')}`,
       'Content-Type': 'application/x-www-form-urlencoded',
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
     },
     body: form,
   });
@@ -61,10 +65,12 @@ export async function createCheckout(request: Request, env: Env) {
   if (!sameOrigin(request, env)) return Response.json({ error: 'Invalid request origin.' }, { status: 403 });
   const user = await sessionAccount(request, env);
   if (!user) return Response.json({ error: 'Sign in before purchasing credits.' }, { status: 401 });
+  if (user.paymentPending) return Response.json({ error: 'Payment received. Please wait while we check your credits.' }, { status: 409 });
   if (user.frozen) return Response.json({ error: 'Purchases are unavailable for this account. Contact support.' }, { status: 403 });
   let input: z.infer<typeof checkoutSchema>;
   try { input = checkoutSchema.parse(await request.json()); }
   catch { return Response.json({ error: 'Unknown plan.' }, { status: 400 }); }
+  if (input.accountId && input.accountId !== user.id) return Response.json({ error: 'Your account changed. Select the plan again.' }, { status: 409 });
   const item = catalog[input.plan];
   const price = String(env[item.envKey] || '');
   const form = new URLSearchParams({
@@ -77,6 +83,8 @@ export async function createCheckout(request: Request, env: Env) {
     'metadata[user_id]': user.id,
     'metadata[plan]': input.plan,
   });
+  if (input.attempt) form.set('metadata[checkout_attempt]',input.attempt);
+  if (input.entry) form.set('metadata[entry]',input.entry);
   const referral = printableMenuReferral(request, env);
   if (referral) {
     form.set('metadata[referral_source]', 'printablemenu');
@@ -92,9 +100,9 @@ export async function createCheckout(request: Request, env: Env) {
     form.set('subscription_data[metadata][plan]', input.plan);
   }
   try {
-    const session = await stripe(env, 'checkout/sessions', form);
+    const session = await stripe(env, 'checkout/sessions', form, input.attempt ? `moss-${user.id}-${input.attempt}` : undefined);
     if (!session.url) throw new Error('Missing Checkout URL');
-    if (referral) await stateCall(env, '/analytics/record', { event: 'printablemenu_checkout_open', visitorHash: referral.visitorHash, properties: { plan: input.plan } });
+    if (referral) await stateCall(env, '/analytics/record', { event: 'printablemenu_checkout_open', visitorHash: referral.visitorHash, properties: { plan: input.plan } }).catch(() => console.warn('referral_measurement_unavailable'));
     return Response.json({ url: session.url });
   } catch {
     return Response.json({ error: 'Checkout could not be started. Please try again.' }, { status: 502 });
@@ -146,6 +154,13 @@ export async function stripeWebhook(request: Request, env: Env) {
     if (['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type) && object.payment_status === 'paid') {
       const userId = object.metadata?.user_id;
       const plan = object.metadata?.plan as Plan | undefined;
+      if (plan === 'pack' || plan === 'monthly' || plan === 'annual') {
+        await stateCall(env, '/billing/receipt', {
+          sessionId: object.id, userId, plan, entry: object.metadata?.entry, attempt: object.metadata?.checkout_attempt,
+          paymentId: stripeId(plan === 'pack' ? object.payment_intent : object.invoice),
+          paidAt: (event.created || 0) * 1000,
+        });
+      }
       if (plan === 'pack') {
         await stateCall(env, '/billing/event', { eventId: event.id, action: 'pack', userId, customerId: object.customer, paymentId: stripeId(object.payment_intent) });
       } else if (plan === 'monthly' || plan === 'annual') {

@@ -3,9 +3,15 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { UserRound, X } from 'lucide-react';
 import Link from 'next/link';
-import { track } from '@/lib/analytics';
+import { track, visitorId } from '@/lib/analytics';
+
+import { loadSelection, saveSelection, readAccount, rememberCheckout, pendingCheckout, type Selection } from '@/lib/purchase';
+import { paidPlans } from '@/lib/plans';
 
 type Account = {
+  id: string;
+  frozen?: boolean;
+  paymentPending?: boolean;
   email: string;
   plan: string;
   starterCredits: number;
@@ -34,27 +40,118 @@ export function AccountMenu() {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
 
-  const refresh = useCallback(async () => {
-    try {
-      const response = await fetch('/api/account/', { credentials: 'same-origin' });
-      if (response.ok) setData(await response.json() as AccountResponse);
-    } catch {
-      // The static UI can load before the local Worker/API is ready. Keep the
-      // account control hidden and retry on the next account-change event.
-    }
+  const [selection, setSelection] = useState<Selection>();
+  const purchaseLock = useRef(false);
+  const attempt = useRef('');
+  const active = useRef<Selection | undefined>(undefined);
+  const accountId = useRef<string | undefined>(undefined);
+  const revision = useRef(0);
+
+  const clear = useCallback(() => {
+    saveSelection();
+    active.current = undefined;
+    attempt.current = '';
+    setSelection(undefined);
+    setOpen(false);
+    setCode('');
+    setEmail('');
+    setSent(false);
+    setMessage('');
   }, []);
 
+  const refresh = useCallback(async () => {
+    const id = ++revision.current;
+    try {
+      const current: AccountResponse = await readAccount();
+      if (id !== revision.current) return;
+      if (accountId.current && accountId.current !== current.account?.id) {
+        clear();
+        rememberCheckout();
+        try { sessionStorage.removeItem('moss-checkout-start'); } catch { /* Optional */ }
+      }
+      accountId.current = current.account?.id;
+      setData(current);
+      return current;
+    } catch { return undefined; }
+  }, [clear]);
+
+  const checkout = useCallback(async (choice: Selection, current: AccountResponse) => {
+    if (purchaseLock.current || choice.expires <= Date.now()) return;
+    if (!current.account || current.account.frozen || current.account.paymentPending || pendingCheckout() || !current.paymentsEnabled) {
+      setOpen(true);
+      setMessage('Purchases are unavailable. Check your account and try again later.');
+      return;
+    }
+    purchaseLock.current = true;
+    setBusy(true);
+    setMessage('');
+    const { plan, entry } = choice;
+    attempt.current ||= crypto.randomUUID();
+    try {
+      const response = await fetch('/api/billing/checkout/', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan, attempt: attempt.current, entry, accountId: current.account.id }),
+      });
+      const body = await response.json();
+      if (!response.ok || !body.url) throw new Error(body.error || 'Checkout could not be opened.');
+      track('checkout_open', { plan, entry });
+      try { sessionStorage.setItem('moss-checkout-start', attempt.current); } catch { /* Optional */ }
+      clear();
+      window.location.assign(body.url);
+    } catch (error) {
+      track('checkout_failed', { plan, entry });
+      setOpen(true);
+      setMessage(error instanceof Error ? error.message : 'Check your connection and try again.');
+    } finally {
+      purchaseLock.current = false;
+      setBusy(false);
+    }
+  }, [clear]);
+
   useEffect(() => {
-    void refresh();
-    const show = () => setOpen(true);
+    const choose = async (choice: Selection, restoring = false) => {
+      if (purchaseLock.current) return;
+      active.current = choice;
+      attempt.current = '';
+      setMessage('');
+      setSelection(choice);
+      const current = await refresh();
+      if (active.current !== choice) return;
+      if (!current || !current.authEnabled || !current.paymentsEnabled || current.account?.frozen) {
+        clear();
+        setOpen(true);
+        setMessage('Checkout unavailable. Refresh your account or try again later.');
+        return;
+      }
+      if (current.account && !restoring) return checkout(choice, current);
+      if (current.account) { clear(); return; }
+      if (!saveSelection(choice)) setMessage('Keep this tab open. If you reload, please select the plan again.');
+      setOpen(true);
+      if (!restoring) track('purchase_login', { plan: choice.plan, entry: choice.entry });
+    };
+    const stored = loadSelection();
+    if (stored) void choose(stored, true);
+    else void refresh();
+    const buy = (event: Event) => void choose((event as CustomEvent<Selection>).detail);
+    const show = () => { void refresh(); setOpen(true); };
     const update = () => void refresh();
+    window.addEventListener('moss-buy', buy);
     window.addEventListener('moss-open-account', show);
     window.addEventListener('moss-account-change', update);
+    window.addEventListener('focus', update);
     return () => {
+      window.removeEventListener('moss-buy', buy);
       window.removeEventListener('moss-open-account', show);
       window.removeEventListener('moss-account-change', update);
+      window.removeEventListener('focus', update);
     };
-  }, [refresh]);
+  }, [refresh, clear, checkout]);
+
+  useEffect(() => {
+    if (!selection) return;
+    const timeout = setTimeout(clear, Math.max(0, selection.expires - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [selection, clear]);
 
   useEffect(() => {
     if (!open) return;
@@ -66,7 +163,7 @@ export function AccountMenu() {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        setOpen(false);
+        if (!busy) clear();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -89,9 +186,10 @@ export function AccountMenu() {
       if (previouslyFocused?.isConnected) previouslyFocused.focus();
       else triggerRef.current?.focus();
     };
-  }, [open]);
+  }, [open, busy, clear]);
 
-  if (!data?.authEnabled) return null;
+  if (!data?.authEnabled) return open ? <p role="alert">Sign-in unavailable. Refresh to try again.</p> : null;
+  const selected = paidPlans.find(p => p.id === selection?.plan);
   const credits = data.account
     ? data.account.starterCredits + data.account.subscriptionCredits + data.account.packCredits
     : 0;
@@ -108,7 +206,8 @@ export function AccountMenu() {
       });
       const body = await response.json() as { error?: string; debugCode?: string };
       if (!response.ok) throw new Error(body.error);
-      track('verify_email_sent');
+      const choice = active.current;
+      track('verify_email_sent', choice ? { plan: choice.plan, entry: choice.entry } : undefined);
       setSent(true);
       if (body.debugCode) setCode(body.debugCode);
       setMessage('Check your email for a six-digit code.');
@@ -127,18 +226,30 @@ export function AccountMenu() {
       const response = await fetch('/api/auth/verify/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, code }),
+        body: JSON.stringify({ email, code, visitorId: visitorId() }),
       });
-      const body = await response.json() as { error?: string; starterGranted?: boolean };
+      const body = await response.json() as { error?: string; starterGranted?: boolean; account?: Account };
       if (!response.ok) throw new Error(body.error);
-      track('verify_success');
+      const choice = active.current;
+      track('verify_success', choice ? { plan: choice.plan, entry: choice.entry } : undefined);
       if (body.starterGranted) {
-        window.sessionStorage.setItem('moss-quick-start-eligible', '1');
         track('quick_start_eligible');
+        if (!choice) window.dispatchEvent(new Event('moss-welcome'));
       }
-      await refresh();
+      setSent(false);
+      setCode('');
+      setEmail('');
+      setMessage('');
+      const current = await refresh();
       window.dispatchEvent(new Event('moss-account-change'));
-      window.location.assign('/#studio');
+      if (!choice || choice !== active.current || choice.expires <= Date.now()) { clear(); return; }
+      saveSelection();
+      if (body.account?.id && current?.account && current.account.id !== body.account.id) { clear(); return; }
+      if (!current?.account || !current.paymentsEnabled || current.account.frozen) {
+        setMessage('Signed in. Check your account before continuing to checkout.');
+        return;
+      }
+      track('purchase_restored', { plan: choice.plan, entry: choice.entry });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not sign in.');
     } finally {
@@ -148,6 +259,9 @@ export function AccountMenu() {
 
   async function signOut() {
     await fetch('/api/auth/logout/', { method: 'POST' });
+    clear();
+    rememberCheckout();
+    try { sessionStorage.removeItem('moss-checkout-start'); } catch { /* Optional */ }
     setData(previous => previous ? { ...previous, account: null } : previous);
     setSent(false);
     setCode('');
@@ -175,7 +289,7 @@ export function AccountMenu() {
     >
       <UserRound size={14}/>{data.account ? `${credits} credits` : 'Sign in · 3 free'}
     </button>
-    {open && <div className="account-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setOpen(false); }}>
+    {open && <div className="account-backdrop" role="presentation" onMouseDown={event => { if (!busy && event.target === event.currentTarget) clear(); }}>
       <section
         ref={dialogRef}
         id={dialogId}
@@ -185,8 +299,17 @@ export function AccountMenu() {
         aria-labelledby="account-title"
         aria-busy={busy}
       >
-        <button className="dialog-close" type="button" aria-label="Close account dialog" onClick={() => setOpen(false)}><X size={17}/></button>
-        {data.account ? <>
+        <button className="dialog-close" type="button" aria-label="Close account dialog" disabled={busy} onClick={clear}><X size={17}/></button>
+        {data.account && selected && selection ? <>
+          <span className="eyebrow">YOUR SELECTION</span>
+          <h2 id="account-title">{selected.name}</h2>
+          <p>{selected.amount}. {selected.id === 'pack' ? 'One payment. Credits never expire.' : 'Renews automatically until cancelled.'}</p>
+          <p>{data.account.email}</p>
+          {message && <p role="alert">{message}</p>}
+          <button type="button" className="account-primary" disabled={busy || !data.paymentsEnabled || data.account.frozen || data.account.paymentPending}
+            onClick={() => void checkout(selection, data)}>Continue to checkout · {selected.priceLabel}{selected.unit || ' once'}</button>
+          <button type="button" className="account-secondary" disabled={busy} onClick={clear}>Cancel</button>
+        </> : data.account ? <>
           <span className="eyebrow">YOUR ACCOUNT</span>
           <h2 id="account-title">Ready when inspiration arrives.</h2>
           <p className="account-email">{data.account.email}</p>
@@ -198,12 +321,12 @@ export function AccountMenu() {
             <div><dt>Credit pack</dt><dd>{data.account.packCredits}</dd></div>
           </dl>
           {message && <p role="alert" className="form-message">{message}</p>}
-          <Link className="account-primary account-link" href="/account/" onClick={() => setOpen(false)}>My images and credits</Link>
+          <Link className="account-primary account-link" href="/account/" onClick={clear}>My images and credits</Link>
           {data.account.stripeCustomerId && <button className="account-primary" type="button" onClick={portal} disabled={busy}>Manage billing</button>}
           <button className="account-secondary" type="button" onClick={signOut} disabled={busy}>Sign out</button>
         </> : <>
           <span className="eyebrow">THREE IMAGES TO BEGIN</span>
-          <h2 id="account-title">A small code, then a blank canvas.</h2>
+          <h2 id="account-title">{selected ? 'Sign in to continue with ' + selected.name : 'Sign in to your studio'}</h2>
           <p>Sign in by email. New accounts receive three starter images.</p>
           {!sent ? <form onSubmit={request}>
             <label htmlFor="account-email">Email address</label>
@@ -213,7 +336,8 @@ export function AccountMenu() {
             <label htmlFor="account-code">Six-digit code</label>
             <input id="account-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))}/>
             <button className="account-primary" disabled={busy}>{busy ? 'Checking…' : 'Sign in'}</button>
-            <button type="button" className="account-secondary" onClick={() => { setSent(false); setCode(''); setMessage(''); }}>Use another email</button>
+            <button type="button" className="account-secondary" disabled={busy} onClick={request}>Resend code</button>
+            <button type="button" className="account-secondary" disabled={busy} onClick={() => { setSent(false); setCode(''); setMessage(''); }}>Use another email</button>
           </form>}
           {message && <p role="status" className="form-message">{message}</p>}
         </>}

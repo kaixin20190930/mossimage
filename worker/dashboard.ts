@@ -1,5 +1,5 @@
 import type { Env } from './env';
-import { sessionAccount } from './account';
+import { acceptingCheckouts, sessionAccount } from './account';
 import { deleteStripeCustomer } from './billing';
 import { signExportImage, verifyExportImage } from '../lib/server';
 import { stateCall } from './state';
@@ -12,7 +12,7 @@ export async function dashboard(request: Request, env: Env) {
   const account = await sessionAccount(request, env);
   if (!account) return noStore({ error: 'Sign in to view your account.' }, 401);
   const data = await stateCall<Record<string, unknown>>(env, '/account/dashboard', { userId: account.id });
-  return noStore(data);
+  return noStore({ ...data, paymentsEnabled: acceptingCheckouts(env), pendingJobs: account.pendingJobs, paymentPending: account.paymentPending });
 }
 
 export async function exportAccount(request: Request, env: Env) {

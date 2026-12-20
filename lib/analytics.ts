@@ -10,7 +10,18 @@ export type FunnelEvent =
   | 'pricing_view'
   | 'plan_click'
   | 'checkout_open'
-  | 'checkout_complete'
+  | 'purchase_login'
+  | 'purchase_restored'
+  | 'checkout_failed'
+  | 'checkout_cancel'
+  | 'checkout_return'
+  | 'download_click'
+  | 'download_fetched'
+  | 'download_started'
+  | 'download_failed'
+  | 'version_submit'
+  | 'studio_visible'
+  | 'prompt_try'
   | 'upgrade_impression'
   | 'upgrade_pack_click'
   | 'upgrade_pricing_click'
@@ -27,11 +38,11 @@ export type FunnelEvent =
 
 let memoryVisitorId = '';
 
-function visitorId() {
+export function visitorId() {
   if (memoryVisitorId) return memoryVisitorId;
   try {
     const stored = window.localStorage.getItem('moss_visitor_id');
-    if (stored) return (memoryVisitorId = stored);
+    if (stored && /^[0-9a-f-]{36}$/.test(stored)) return (memoryVisitorId = stored);
     const created = crypto.randomUUID();
     window.localStorage.setItem('moss_visitor_id', created);
     return (memoryVisitorId = created);

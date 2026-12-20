@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { EditorialPage } from '@/components/editorial-page';
 import { PromptBuilder } from '@/components/prompt-builder';
-import { PromptExample } from '@/components/prompt-example';
+import { BrowsePrompts, PromptExample } from '@/components/prompt-example';
 import { featuredImageHref, featuredImages } from '@/lib/featured-images';
 import { contentLastModified } from '@/lib/content-dates';
 import { landingPages, publishedDate, publishedIsoDate } from '@/lib/landing-pages';
@@ -85,7 +85,7 @@ export default function PromptGuidePage() {
 
       <div className="prompt-guide-start">
         <div><h2>How to use this MOSS-Image prompting guide</h2><span>New to prompt writing? Start with “Describe the subject and medium first,” then browse the proven prompts. Already prompting and refining details? Continue to lighting, exact bilingual text, and JSON layout guidance.</span></div>
-        <a className="inline-action" href="#proven">Browse proven prompts</a>
+        <BrowsePrompts/>
       </div>
 
       <details className="guide-disclosure" id="proven">

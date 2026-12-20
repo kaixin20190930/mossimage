@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, Check, LoaderCircle, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { layoutExample, sizes, validateLayout } from '@/lib/generation';
 import { featuredImageById, featuredImages, type FeaturedImage } from '@/lib/featured-images';
+import { readAccount, pendingCheckout, selectPlan } from '@/lib/purchase';
 import { track } from '@/lib/analytics';
 import { menuPosterReturn, readMenuPoster } from '@/lib/menu-poster';
 
@@ -69,7 +70,14 @@ export function Studio() {
   const [advanced, setAdvanced] = useState(false);
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
-  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [accountError, setAccountError] = useState(false);
+  const [frozen, setFrozen] = useState(false);
+  const [reserved, setReserved] = useState(false);
+  const [paymentsEnabled, setPaymentsEnabled] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const lastResult = useRef('');
+  const lastSubmission = useRef('');
+  const previousAccount = useRef<string | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [issue, setIssue] = useState<GenerationIssue>();
@@ -80,13 +88,18 @@ export function Studio() {
   const [previewExhausted, setPreviewExhausted] = useState(false);
   const [previewComplete, setPreviewComplete] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const [upgradeVisible, setUpgradeVisible] = useState(false);
-  const [starterComplete, setStarterComplete] = useState(false);
+
   const [verifiedWelcome, setVerifiedWelcome] = useState(false);
   const [menuPoster, setMenuPoster] = useState(false);
   const [menuReturnHref, setMenuReturnHref] = useState('https://printablemenu.com/#menu-editor');
   const alive = useRef(true);
-  const upgradeTracked = useRef(false);
+  const seen = useRef(new Set<string>());
+  const pending = issue?.kind === 'uncertain';
+  const empty = signedIn && remaining === 0;
+  const canOffer = !accountError && !frozen && enabled && !busy && !pending && paymentsEnabled && !confirming && model === 'sft';
+  const offer = canOffer && empty && !reserved;
+  const guestOffer = canOffer && signedIn === false && previewExhausted;
+  const signature = JSON.stringify([mode, mode === 'text' ? prompt : layout, seed, size, steps, guidanceScale]);
   const generationSource = useRef<'default' | 'example' | 'quick_start' | 'shared' | 'manual'>('default');
   const pendingGeneration = useRef<PendingGeneration | undefined>(undefined);
 
@@ -96,8 +109,8 @@ export function Studio() {
 
   function markPreviewUsed(used: boolean) {
     setPreviewExhausted(used);
-    if (used) window.localStorage.setItem('moss-preview-day', currentUtcDay());
-    else if (window.localStorage.getItem('moss-preview-day') === currentUtcDay()) window.localStorage.removeItem('moss-preview-day');
+    try { if (used) window.localStorage.setItem('moss-preview-day', currentUtcDay());
+    else if (window.localStorage.getItem('moss-preview-day') === currentUtcDay()) window.localStorage.removeItem('moss-preview-day'); } catch { /* Memory only */ }
   }
 
   useEffect(() => {
@@ -112,9 +125,7 @@ export function Studio() {
     // does not expose them, so shared links explain the boundary instead of
     // silently pretending those values were applied.
     setLocalOnlyPreset(params.has('shift') || params.has('slg'));
-    const eligible = window.sessionStorage.getItem('moss-quick-start-eligible') === '1';
-    const verified = eligible || params.get('verified') === '1';
-    window.sessionStorage.removeItem('moss-quick-start-eligible');
+    const verified = params.get('verified') === '1';
     setVerifiedWelcome(verified);
     if (verified) track('verified_landing_view');
     if (params.has('verified')) {
@@ -162,40 +173,64 @@ export function Studio() {
         pendingGeneration.current = saved;
         setIssue({ kind: 'uncertain', code: 'generation_status_uncertain', message: 'A generation from this tab is still being checked.' });
       }
-    } catch { window.sessionStorage.removeItem(pendingGenerationKey); }
+    } catch { /* Storage is optional */ }
 
-    const refreshAccount = () => fetch('/api/account/')
-      .then(response => response.json())
-      .then(data => {
-        if (!alive.current) return;
-        setSignedIn(Boolean(data.account));
-        if (!data.account) {
+    let sequence = 0;
+    const refreshAccount = async () => {
+      const current = ++sequence;
+      try {
+        const [data, config] = await Promise.all([readAccount(), fetch('/api/config/').then(r => {
+          if (!r.ok) throw new Error();
+          return r.json();
+        })]);
+        if (!alive.current || current !== sequence) return;
+        const user = data.account;
+        if (previousAccount.current && previousAccount.current !== user?.id) {
+          setImage(''); setPrompt(examples[0].prompt); setLayout(layoutExample);
+          setGuidanceScale(3); setSteps(50); setStatus(''); setResultSeed(undefined); setAdvanced(false);
+          generationSource.current = 'default';
+          setMode('text'); setSeed(''); setSize('square'); setVerifiedWelcome(false);
+          setIssue(undefined); savePending(); setError(''); setMenuPoster(false);
+          lastResult.current = ''; lastSubmission.current = '';
+        }
+        previousAccount.current = user?.id ?? null;
+        setAccountError(false);
+        setEnabled(config.enabled === true);
+        if (user) setError(value => value.startsWith('Sign in to use') ? '' : value);
+        setSignedIn(Boolean(user));
+        setFrozen(Boolean(user?.frozen));
+        setReserved(user?.pendingJobs > 0);
+        setPaymentsEnabled(data.paymentsEnabled === true);
+        setConfirming(Boolean(pendingCheckout() || user?.paymentPending));
+        if (!user) {
           setRemaining(null);
-          setSize('square');
-          setPreviewExhausted(window.localStorage.getItem('moss-preview-day') === currentUtcDay());
+          try { setPreviewExhausted(localStorage.getItem('moss-preview-day') === currentUtcDay()); } catch { /* Memory only */ }
           return;
         }
-        const credits = (data.account.starterCredits || 0) + (data.account.subscriptionCredits || 0) + (data.account.packCredits || 0);
-        setRemaining(credits);
+        const credits = [user.starterCredits,user.subscriptionCredits,user.packCredits];
+        if (!credits.every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error();
+        setRemaining(credits.reduce((a,b) => a+b,0));
         setPreviewExhausted(false);
         setPreviewComplete(false);
-        if (credits > 0) {
-          setUpgradeVisible(false);
-          upgradeTracked.current = false;
-        }
-      })
-      .catch(() => undefined);
-
-    fetch('/api/config/').then(response => response.json()).then(data => {
-      if (alive.current) setEnabled(data.enabled);
-    }).catch(() => {
-      if (alive.current) setEnabled(false);
-    });
-    refreshAccount();
+      } catch {
+        if (alive.current && current === sequence) setAccountError(true);
+      }
+    };
+    const welcome = () => { setVerifiedWelcome(true); track('verified_landing_view'); };
+    const visible = () => { if (!document.hidden) void refreshAccount(); };
+    void refreshAccount();
+    window.addEventListener('moss-welcome', welcome);
     window.addEventListener('moss-account-change', refreshAccount);
+    window.addEventListener('focus', refreshAccount);
+    window.addEventListener('pageshow', refreshAccount);
+    document.addEventListener('visibilitychange', visible);
     return () => {
       alive.current = false;
+      window.removeEventListener('moss-welcome', welcome);
       window.removeEventListener('moss-account-change', refreshAccount);
+      window.removeEventListener('focus', refreshAccount);
+      window.removeEventListener('pageshow', refreshAccount);
+      document.removeEventListener('visibilitychange', visible);
     };
   }, []);
 
@@ -207,17 +242,47 @@ export function Studio() {
 
   function savePending(next?: PendingGeneration) {
     pendingGeneration.current = next;
-    if (next) window.sessionStorage.setItem(pendingGenerationKey, JSON.stringify(next));
-    else window.sessionStorage.removeItem(pendingGenerationKey);
+    try {
+      if (next) sessionStorage.setItem(pendingGenerationKey, JSON.stringify(next));
+      else sessionStorage.removeItem(pendingGenerationKey);
+    } catch { /* Keep in memory */ }
   }
 
-  function revealUpgrade(isStarterComplete = false) {
-    setStarterComplete(isStarterComplete);
-    setUpgradeVisible(true);
-    if (!upgradeTracked.current) {
-      track('upgrade_impression');
-      upgradeTracked.current = true;
-    }
+  useEffect(() => {
+    const entry = offer ? 'empty' : guestOffer ? 'preview' : undefined;
+    const target = document.querySelector(entry ? '[data-offer]' : '#prompt');
+    const key = entry || 'studio';
+    if (!target || seen.current.has(key) || !('IntersectionObserver' in window)) return;
+    let timer: number | undefined;
+    let visible = false;
+    const update = () => {
+      clearTimeout(timer);
+      if (visible && !document.hidden && !seen.current.has(key)) timer = window.setTimeout(() => {
+        seen.current.add(key);
+        if (entry) track('upgrade_impression', { entry });
+        else track('studio_visible', { source: generationSource.current });
+      },1000);
+    };
+    const observer = new IntersectionObserver(rows => {
+      visible = rows[rows.length-1].intersectionRatio >= 0.5;
+      update();
+    }, { threshold: 0.5 });
+    observer.observe(target);
+    document.addEventListener('visibilitychange',update);
+    return () => { observer.disconnect(); clearTimeout(timer); document.removeEventListener('visibilitychange',update); };
+  },[offer,guestOffer]);
+
+  function finish(result: GenerationBody, preview: boolean) {
+    if (!pendingGeneration.current) return;
+    track('generate_success', { mode, size, source: generationSource.current });
+    lastResult.current = lastSubmission.current;
+    savePending();
+    setIssue(undefined);
+    setImage(result.image || '');
+    setResultSeed(result.seed);
+    setStatus('Your image is ready.');
+    if (preview) { markPreviewUsed(true); setPreviewComplete(true); }
+    window.dispatchEvent(new Event('moss-account-change'));
   }
 
   function showIssue(next: GenerationIssue) {
@@ -240,14 +305,15 @@ export function Studio() {
   }
 
   async function generate(retryErrorCode?: ErrorCode) {
+    if ((signedIn && remaining === null) || busy || pendingGeneration.current || accountError || signedIn === null || frozen || empty || !enabled) return;
     setError('');
     setIssue(undefined);
     if (model === 'base') {
       setError('MOSS-Image Base is available through the local workflows below. This hosted studio generates with SFT.');
       return;
     }
-    if (signedIn === false && mode === 'layout') {
-      setError('Sign in to use JSON layout control and full-size canvases.');
+    if (signedIn === false && (mode === 'layout' || size !== 'square')) {
+      setError('Sign in to use JSON layout control and other canvas shapes.');
       window.dispatchEvent(new Event('moss-open-account'));
       return;
     }
@@ -268,6 +334,8 @@ export function Studio() {
     }
 
     if (retryErrorCode) track('generation_retry', { errorCode: retryErrorCode });
+    if (lastResult.current && lastResult.current !== signature) track('version_submit', { mode, size });
+    lastSubmission.current = signature;
     track('generate_submit', { mode, size, source: generationSource.current });
     const intentId = crypto.randomUUID();
     savePending({ intentId });
@@ -297,6 +365,7 @@ export function Studio() {
       }
 
       const job = await response.json() as GenerationBody;
+      if ((pendingGeneration.current as PendingGeneration | undefined)?.intentId !== intentId) return;
       if (job.intentId || job.token) savePending({ intentId: job.intentId || intentId, token: job.token });
       if (!response.ok) {
         if (job.code !== 'generation_submit_uncertain' && job.code !== 'generation_poll_uncertain' && job.code !== 'generation_status_uncertain') savePending();
@@ -326,24 +395,7 @@ export function Studio() {
         }
         consecutivePollErrors = 0;
         if (result.status === 'COMPLETED') {
-          track('generate_success', { mode, size, source: generationSource.current });
-          savePending();
-          setImage(result.image || '');
-          setResultSeed(result.seed);
-          setStatus('Your image is ready.');
-          if (job.preview) {
-            setPreviewComplete(true);
-            markPreviewUsed(true);
-            if (!upgradeTracked.current) {
-              track('upgrade_impression');
-              upgradeTracked.current = true;
-            }
-          }
-          window.dispatchEvent(new Event('moss-account-change'));
-          if (job.remaining === 0) {
-            const account = job.account;
-            revealUpgrade(Boolean(account && account.plan === 'free' && !account.packCredits));
-          }
+          finish(result, Boolean(job.preview));
           return;
         }
         if (result.status === 'FAILED') {
@@ -364,8 +416,8 @@ export function Studio() {
         markPreviewUsed(true);
         setPreviewComplete(true);
       } else if (generationError.code === 'credits_exhausted' || generationError.code === 'starter_limit') {
-        setRemaining(0);
-        revealUpgrade(false);
+        setRemaining(null);
+        window.dispatchEvent(new Event('moss-account-change'));
       } else if (generationError.code === 'sign_in_required' || generationError.code === 'preview_requires_account') {
         window.dispatchEvent(new Event('moss-open-account'));
         setError(generationError.message);
@@ -382,7 +434,9 @@ export function Studio() {
       } else if (generationError.code === 'generation_submit_uncertain' || generationError.code === 'generation_poll_uncertain') {
         showIssue({ kind: 'uncertain', code: generationError.code, message: generationError.message });
       } else {
-        showIssue({ kind: 'generic', code: generationError.code, message: generationError.message });
+        if (pendingGeneration.current) {
+          showIssue({ kind: 'uncertain', code: generationError.code, message: 'Check the original request before submitting again.' });
+        } else showIssue({ kind: 'generic', code: generationError.code, message: generationError.message });
       }
     } finally {
       if (alive.current) setBusy(false);
@@ -391,7 +445,7 @@ export function Studio() {
 
   async function checkPendingStatus() {
     const pending = pendingGeneration.current;
-    if (!pending) return;
+    if (!pending || busy) return;
     track('uncertain_recheck_click', { errorCode: issue?.code || 'generation_status_uncertain' });
     setBusy(true);
     setStatus('Checking the original generation…');
@@ -417,13 +471,7 @@ export function Studio() {
       const result = await response.json() as GenerationBody;
       if (!response.ok) throw new GenerationRequestError(result, 'Could not check your generation.');
       if (result.status === 'COMPLETED') {
-        track('generate_success', { mode, size, source: generationSource.current });
-        setImage(result.image || '');
-        setResultSeed(result.seed);
-        setIssue(undefined);
-        setStatus('Your image is ready.');
-        savePending();
-        window.dispatchEvent(new Event('moss-account-change'));
+        finish(result, signedIn === false);
         return;
       }
       if (result.status === 'FAILED') {
@@ -434,6 +482,8 @@ export function Studio() {
     } catch (caught) {
       const generationError = caught instanceof GenerationRequestError ? caught : new GenerationRequestError({}, caught instanceof Error ? caught.message : 'This generation could not be checked.');
       if (generationError.creditRestored) {
+        if (signedIn === false) { markPreviewUsed(false); setPreviewComplete(false); }
+        window.dispatchEvent(new Event('moss-account-change'));
         savePending();
         showIssue({ kind: 'refunded', code: generationError.code, message: generationError.message });
       } else {
@@ -444,43 +494,22 @@ export function Studio() {
     }
   }
 
-  async function buyCreditPack() {
-    track('upgrade_pack_click', { plan: 'pack' });
-    setCheckoutBusy(true);
-    setError('');
-    try {
-      const response = await fetch('/api/billing/checkout/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: 'pack' }),
-      });
-      const body = await response.json() as { url?: string; error?: string };
-      if (body.url) {
-        track('checkout_open', { plan: 'pack' });
-        window.location.assign(body.url);
-        return;
-      }
-      if (response.status === 401) window.dispatchEvent(new Event('moss-open-account'));
-      setError(body.error || 'Checkout could not be started.');
-    } catch {
-      setError('Checkout could not be started. Check your connection and try again.');
-    } finally {
-      setCheckoutBusy(false);
-    }
-  }
-
   async function download() {
+    track('download_click');
     setDownloading(true);
     try {
       const response = await fetch(image);
       if (!response.ok) throw new Error();
       const url = URL.createObjectURL(await response.blob());
+      track('download_fetched');
       const anchor = document.createElement('a');
       anchor.href = url;
       anchor.download = `moss-image-${resultSeed ?? Date.now()}.png`;
       anchor.click();
+      track('download_started');
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
+      track('download_failed');
       setError('Download could not complete. Use “Open image” to save from a new tab.');
     } finally {
       setDownloading(false);
@@ -492,9 +521,7 @@ export function Studio() {
   }
 
   function tryAnotherPrompt() {
-    setImage('');
-    setResultSeed(undefined);
-    setIssue(undefined);
+    if (!pending) setIssue(undefined);
     setError('');
     document.getElementById('prompt')?.focus();
     document.getElementById('studio')?.scrollIntoView({ behavior: 'smooth' });
@@ -515,7 +542,7 @@ export function Studio() {
     setSize(selected.size);
     setSeed(String(selected.seed));
     setError('');
-    setIssue(undefined);
+    if (!pending) setIssue(undefined);
     generationSource.current = source;
     if (selected.mode === 'layout') setLayout(selected.prompt);
     else setPrompt(selected.prompt);
@@ -542,7 +569,7 @@ export function Studio() {
         {model === 'base' && <div className="base-model-notice"><strong>Base runs locally.</strong><p>The hosted endpoint connected to this studio serves MOSS-Image SFT. Use the official Base weights with a matching ComfyUI workflow.</p><div><Link href="/guide/local-deploy/">Local install guide</Link><Link href="/workflows/">Download workflows</Link></div></div>}
         <div className="tabs" aria-label="Prompt mode">
           <button type="button" aria-pressed={mode === 'text'} className={mode === 'text' ? 'active' : ''} onClick={() => setMode('text')}>Text to image</button>
-          <button type="button" aria-pressed={mode === 'layout'} className={mode === 'layout' ? 'active' : ''} disabled={signedIn === false} title={signedIn === false ? 'Sign in to use JSON layout control' : undefined} onClick={() => setMode('layout')}><span className="code-icon">{'{ }'}</span> JSON layout <span className="tab-detail">Advanced</span></button>
+          <button type="button" aria-pressed={mode === 'layout'} className={mode === 'layout' ? 'active' : ''} title={signedIn === false ? 'Sign in to use JSON layout control' : undefined} onClick={() => setMode('layout')}><span className="code-icon">{'{ }'}</span> JSON layout <span className="tab-detail">Advanced</span></button>
         </div>
         <label className="field-label" htmlFor="prompt">{mode === 'text' ? 'Describe your image' : 'Define your layout'}<span>Make it yours.</span></label>
         <div className="prompt-wrap"><textarea id="prompt" maxLength={4000} className={mode === 'layout' ? 'json-input' : ''} placeholder="A quiet little cabin, tucked into a moss-covered forest. Morning light, a little mist, a world of possibility…" value={mode === 'text' ? prompt : layout} onChange={event => { generationSource.current = 'manual'; if (mode === 'text') setPrompt(event.target.value); else setLayout(event.target.value); }}/><span className="char-count">{(mode === 'text' ? prompt : layout).length} / 4000</span></div>
@@ -550,8 +577,15 @@ export function Studio() {
         <fieldset className="size-options"><legend>Aspect ratio</legend>{Object.entries(sizes).map(([key, value]) => <button type="button" key={key} className={size === key ? 'selected' : ''} aria-pressed={size === key} disabled={signedIn === false && key !== 'square'} title={signedIn === false && key !== 'square' ? 'Sign in to unlock every canvas shape' : undefined} onClick={() => setSize(key as keyof typeof sizes)}><span className={`ratio-icon ${key}`}/><span>{value.label}<small>{value.ratio}</small></span>{size === key && <Check size={13}/>}</button>)}</fieldset>
         <button type="button" className="advanced" onClick={() => setAdvanced(!advanced)} aria-expanded={advanced}><SlidersHorizontal size={15}/> Advanced settings <span>{advanced ? '−' : '+'}</span></button>
         {advanced && <div className="advanced-content"><label htmlFor="seed">Seed <small>Leave blank for a new variation.</small></label><input id="seed" inputMode="numeric" placeholder="Random" value={seed} onChange={event => setSeed(event.target.value)}/><p>1 image · {steps} steps · CFG {guidanceScale} · {signedIn === false ? '1024 × 1024 px free preview' : `${sizes[size].width} × ${sizes[size].height} px`}</p>{localOnlyPreset && <p className="preset-boundary"><strong>Hosted settings applied where supported.</strong> Shift and SLG belong to local ComfyUI workflows and are not sent to the hosted API.</p>}</div>}
-        {previewExhausted && signedIn === false ? <div className="preview-signup-cta"><strong>Ready for more?</strong><span>Sign in by email for 3 starter images. No credit card required.</span><div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button><Link href="/pricing/">See pricing</Link></div></div> : <button type="button" className="generate" disabled={model === 'base' || busy || enabled !== true || (mode === 'text' ? prompt : layout).trim().length < 3} onClick={() => void generate()}>{busy ? <LoaderCircle className="spin" size={18}/> : <Sparkles size={18}/>} {model === 'base' ? 'Base requires local setup' : busy ? 'Creating your image…' : (mode === 'text' ? prompt : layout).trim().length < 3 ? 'Enter a prompt to generate' : signedIn === false && prompt === examples[0]?.prompt ? 'Generate bilingual menu preview' : signedIn === false ? 'Generate free preview' : 'Generate image'}</button>}
-        <div className="quota">{model === 'base' ? 'Base is not sent to the hosted SFT endpoint.' : enabled === null ? 'Checking studio availability…' : enabled ? (signedIn === false ? (previewExhausted ? 'Free preview used · Sign in for 3 starter images' : '1 free 1024 × 1024 text preview · No sign-in required') : remaining === null ? 'Checking your image credits…' : `${remaining} credits available`) : 'New generations are temporarily paused while the official provider connection is verified. Existing images remain available in your account.'}</div>
+        {accountError ? <button className="generate" onClick={() => window.dispatchEvent(new Event('moss-account-change'))}>Retry balance check</button>
+          : pending ? <button className="generate" disabled={busy} onClick={() => void checkPendingStatus()}>Check status</button>
+          : frozen ? <p>Account paused. <Link href="/contact/">Contact support</Link></p>
+          : empty && !busy && model === 'sft' ? offer ? <div className="upgrade-card" id="studio-action" data-offer="">
+            <button type="button" className="generate" onClick={() => selectPlan('pack','empty')}>Get 30 credits · $9.99 once</button>
+            <Link href="/pricing/" onClick={() => track('upgrade_pricing_click',{entry:'empty'})}>View plans</Link>
+          </div> : <p role="status">{reserved ? 'A previous generation is under review.' : confirming ? 'Waiting for payment confirmation. Please do not pay twice.' : 'Purchases are paused.'} <Link href="/account/">Check account</Link></p>
+          : previewExhausted && signedIn === false ? <div className="preview-signup-cta"><strong>Ready for more?</strong><span>Sign in by email for 3 starter images. No credit card required.</span><div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button><Link href="/pricing/">See pricing</Link></div></div> : <button type="button" className="generate" disabled={signedIn === null || (signedIn && remaining === null) || model === 'base' || busy || enabled !== true || (mode === 'text' ? prompt : layout).trim().length < 3} onClick={() => void generate()}>{busy ? <LoaderCircle className="spin" size={18}/> : <Sparkles size={18}/>} {model === 'base' ? 'Base requires local setup' : busy ? 'Creating your image…' : (mode === 'text' ? prompt : layout).trim().length < 3 ? 'Enter a prompt to generate' : signedIn === false && (mode === 'layout' || size !== 'square') ? 'Sign in to generate' : signedIn === false && prompt === examples[0]?.prompt ? 'Generate bilingual menu preview' : signedIn === false ? 'Generate free preview' : 'Generate image'}</button>}
+        <div className="quota" role="status">{accountError ? 'Balance unavailable.' : model === 'base' ? 'Base is not sent to the hosted SFT endpoint.' : enabled === null ? 'Checking studio availability…' : enabled ? (signedIn === false ? (previewExhausted ? 'Free preview used · Sign in for 3 starter images' : '1 free 1024 × 1024 text preview · No sign-in required') : remaining === null ? 'Checking your image credits…' : remaining === 1 ? '1 credit left' : `${remaining} credits available`) : 'New generations are temporarily paused while the official provider connection is verified. Existing images remain available in your account.'}</div>
         {error && <p role="alert" className="error">{error}</p>}
       </div>
       <div className="preview-panel">
@@ -560,21 +594,21 @@ export function Studio() {
           {image ? <img src={image} alt="Your MOSS-Image generation"/> : <div className="empty-canvas example-canvas"><Image className="empty-preview-image" src={examples[0].src} alt="Example MOSS-Image output" fill sizes="(max-width: 760px) 100vw, 50vw" priority/><div className="empty-example-card"><span className="canvas-note">{menuPoster ? 'EXAMPLE OUTPUT · YOUR POSTER WILL APPEAR HERE' : 'REAL EXAMPLE OUTPUT'}</span><h2>{menuPoster ? <>Your specials,<br/><em>ready to share.</em></> : <>Start with a prompt<br/><em>that already works.</em></>}</h2><p>{menuPoster ? 'Your PrintableMenu dishes are loaded. Review the prompt and choose Generate to create your poster.' : prompt === examples[0].prompt ? 'This bilingual menu prompt is already filled in below. Edit it or generate the preview.' : 'Load this bilingual menu example, then make it your own.'}</p>{!menuPoster && <button type="button" onClick={() => applyExample(examples[0].id)}>{prompt === examples[0].prompt ? 'Loaded in prompt' : 'Use this example'}</button>}</div></div>}
           {busy && <div className="loading-overlay"><LoaderCircle className="spin"/><p>{status}</p></div>}
         </div>
+        {image && signedIn && remaining !== null && <div className="quota">{remaining} {remaining === 1 ? 'credit' : 'credits'} available{offer && <> · <a href="#studio-action">Get more credits</a></>}</div>}
         <div className="preview-bottom"><span>{image ? `Seed ${resultSeed ?? 'random'}` : 'Use the example or write your own prompt.'}</span>{image ? <div className="result-actions"><a href={image} target="_blank" rel="noreferrer">Open image</a><button onClick={download} disabled={downloading}><ArrowDownToLine size={15}/> Download</button><button onClick={() => void copyCurrentPrompt()}>Copy prompt</button></div> : <span className="preview-mark">✳</span>}</div>
         {image && menuPoster && <p className="concept-note">Check all dishes and prices before sharing. <a href={menuReturnHref}>Edit your menu or make a printable PDF in PrintableMenu →</a></p>}
-        {image && <div className="result-next"><span>What&apos;s next?</span><div><button type="button" onClick={tryAnotherPrompt}><RotateCcw size={15}/><strong>Try another prompt</strong><small>Return to your wording and refine it.</small></button><Link href="/json-layout/"><span className="code-icon">{'{ }'}</span><strong>Build a JSON layout</strong><small>Guide text and objects into regions.</small></Link><Link href="/account/#images"><span>▧</span><strong>Browse your images</strong><small>Return to saved work and prompts.</small></Link></div></div>}
-        {previewComplete && signedIn === false && <div className="preview-complete" role="status"><div><strong>Free preview complete.</strong><span>Sign in by email for 3 full-size starter images and private generation history.</span></div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button></div>}
+        {image && <div className="result-next"><span>What&apos;s next?</span><div><button type="button" onClick={tryAnotherPrompt}><RotateCcw size={15}/><strong>Make another version</strong><small>Return to your wording and refine it.</small></button><Link href="/json-layout/"><span className="code-icon">{'{ }'}</span><strong>Build a JSON layout</strong><small>Guide text and objects into regions.</small></Link><Link href="/account/#images"><span>▧</span><strong>Browse your images</strong><small>Return to saved work and prompts.</small></Link></div></div>}
+        {previewComplete && signedIn === false && <div className="preview-complete" role="status"><div><strong>Free preview complete.</strong><span>New accounts get 3 starter images and private generation history.</span></div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button></div>}
         {issue && <div className={`generation-notice ${issue.kind}`} role="alert">
           <strong>{issue.kind === 'refunded' ? 'This generation didn’t complete.' : issue.kind === 'uncertain' ? 'This generation is still being checked.' : 'Generation could not continue.'}</strong>
           <p>{issue.kind === 'refunded' ? (signedIn === false ? 'This preview did not count toward your daily limit. Adjust the prompt and try again.' : 'Your credit has been restored. Adjust your prompt or canvas shape and try again.') : issue.message}</p>
           {issue.kind === 'refunded' && <div><button type="button" onClick={() => void generate(issue.code)}>Try again</button><button type="button" className="secondary" onClick={changeCanvasShape}>Change canvas shape</button></div>}
           {issue.kind === 'uncertain' && <button type="button" className="secondary" onClick={() => void checkPendingStatus()} disabled={busy}>Check status</button>}
         </div>}
-        {upgradeVisible && <div className="upgrade-card" aria-live="polite">
-          <span className="eyebrow">KEEP CREATING</span>
-          <h3>{starterComplete ? 'Your starter images are complete.' : 'Ready for more room?'}</h3>
-          <p>Continue with 30 non-expiring image credits, or compare subscriptions for regular use.</p>
-          <div><button type="button" onClick={() => void buyCreditPack()} disabled={checkoutBusy}>{checkoutBusy ? 'Opening Checkout…' : 'Buy 30 credits — $9.99'}</button><Link href="/pricing/" onClick={() => track('upgrade_pricing_click')}>See all plans</Link></div>
+        {guestOffer && <div className="upgrade-card" data-offer="">
+          <p>Need more images? One payment, no subscription.</p>
+          <div><button type="button" onClick={() => selectPlan('pack','preview')}>Buy 30 credits · $9.99 once</button>
+            <Link href="/pricing/" onClick={() => track('upgrade_pricing_click',{entry:'preview'})}>View plans</Link></div>
         </div>}
       </div>
     </section>

@@ -7,6 +7,12 @@ type Summary = {
   days: number;
   since: string;
   generatedAt: string;
+  commerce?: {
+    buyers: number;
+    receipts: {entry:string;plan:string;paid:number;granted:number;refunded:number}[];
+    freeDispatchUTC: {day:string;guest:number;starter:number;retries:number}[];
+    starterDailyUTC: {day:string;observed:number;would_hold:number}[];
+  };
   printableMenu?: {
     from: string; to: string; arrivals: number; visitors: number; submissions: number; accepted: number;
     completed: number; failed: number; unresolved: number; checkoutOpens: number;
@@ -49,7 +55,19 @@ const labels: Record<string, string> = {
   pricing_view: 'Pricing viewed',
   plan_click: 'Plan selected',
   checkout_open: 'Checkout opened',
-  checkout_complete: 'Checkout completed',
+  checkout_complete: 'Legacy return (unverified)',
+  purchase_login: 'Sign-in opened for purchase',
+  purchase_restored: 'Plan restored after sign-in',
+  checkout_failed: 'Checkout creation failed',
+  checkout_cancel: 'Cancelled checkout return',
+  checkout_return: 'Returned from checkout (unconfirmed)',
+  download_click: 'Download clicked',
+  download_fetched: 'Download response received',
+  download_started: 'Browser save requested',
+  download_failed: 'Download failed',
+  version_submit: 'Edited version submitted',
+  studio_visible: 'Studio controls visible',
+  prompt_try: 'Prompt example selected',
   upgrade_impression: 'Upgrade shown',
   upgrade_pack_click: 'Upgrade pack selected',
   upgrade_pricing_click: 'Upgrade pricing opened',
@@ -70,7 +88,6 @@ const funnel = [
   ['verify_email_sent', 'verify_success'],
   ['pricing_view', 'plan_click'],
   ['plan_click', 'checkout_open'],
-  ['checkout_open', 'checkout_complete'],
   ['upgrade_impression', 'upgrade_pack_click'],
   ['upgrade_impression', 'upgrade_pricing_click'],
   ['refunded_retry_cta_view', 'generation_retry'],
@@ -140,6 +157,17 @@ export function AnalyticsDashboard() {
     </div>
     {status && <div className="analytics-empty"><p>{status}</p>{status.startsWith('Sign in') && <button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in</button>}</div>}
     {data && <>
+      {data.commerce && <section className="analytics-funnel">
+        <h2>Verified initial purchases and starter grants</h2>
+        <p>Signed payments since receipt tracking began. {data.commerce.buyers} distinct buyers in the order window. Returns alone confirm no payment.</p>
+        {data.commerce.receipts.map(row => <p key={row.entry + row.plan} role={row.paid > row.granted ? 'alert' : undefined}>
+          {row.entry} · {row.plan} · {row.paid} paid · {row.granted} credited · {row.refunded || 0} fully refunded
+          {row.paid > row.granted && ' · Check missing credits'}
+        </p>)}
+        {data.commerce.freeDispatchUTC.map(row => <p key={'calls'+row.day}>{row.day} UTC · {row.guest} guest calls · {row.starter} starter calls · {row.retries} retries included</p>)}
+        <p>Starter observation only, UTC. No grants withheld. Days without usable signals are omitted.</p>
+        {data.commerce.starterDailyUTC.map(row => <p key={row.day}>{row.day} · {row.observed} observed · {row.would_hold} candidates</p>)}
+      </section>}
       {data.printableMenu && <section className="analytics-funnel">
         <h2>PrintableMenu poster funnel</h2>
         <p className="analytics-note">{data.printableMenu.from} – {data.printableMenu.to}. Same-browser attribution lasts seven days from a tagged landing. Landing requests include reloads. Generations count eligible daily-specials submissions from the server, including pending jobs. Payments are initial Checkout orders confirmed paid by Stripe, grouped by currency. Client success-page events are excluded.</p>

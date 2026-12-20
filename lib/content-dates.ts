@@ -3,9 +3,9 @@
  * schema-only changes do not advance these values.
  */
 export const contentLastModified: Record<string, string> = {
-  '': '2026-12-16',
+  '': '2026-12-20',
   gallery: '2026-10-31',
-  'guide/prompt': '2026-11-19',
+  'guide/prompt': '2026-12-20',
   'guide/prompt-enhancer': '2026-11-19',
   'guide/lora-training': '2026-11-22',
   'guide/control-lora': '2026-11-24',
@@ -16,8 +16,8 @@ export const contentLastModified: Record<string, string> = {
   'compare/flux': '2026-10-31',
   free: '2026-10-26',
   'chinese-ai-image-generator': '2026-11-07',
-  pricing: '2026-10-25',
-  privacy: '2026-11-08',
+  pricing: '2026-12-20',
+  privacy: '2026-12-20',
   terms: '2026-10-31',
   refund: '2026-10-25',
   contact: '2026-10-25',
@@ -55,7 +55,7 @@ export const contentLastModified: Record<string, string> = {
 };
 
 export const policyUpdatedLabels: Record<string, string> = {
-  privacy: 'November 8, 2026',
+  privacy: 'December 20, 2026',
   terms: 'October 31, 2026',
   refund: 'October 25, 2026',
   contact: 'October 25, 2026',

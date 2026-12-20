@@ -209,6 +209,28 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
       assert.equal(JSON.stringify(summary).includes(visitorHash),false);
       assert.equal(JSON.stringify(summary).includes(emailCipher),false);
     });
+    await t.test('starter grants resist replay, and same-network observation never blocks grants',async()=>{
+      const call=ledger('starter-observation');
+      const now=Date.parse('2026-12-20T08:00:00Z');
+      for (let i=1;i<=5;i++) {
+        await call('/test-clock',now+i*61000);
+        const userId=String(i).repeat(64),email=`demo${i}@example.com`,codeHash=second;
+        const auth={email,codeHash,userId,sessionHash:userId,observation:{browser:i===3?second:owner,network:owner}};
+        await call('/auth/request',{email,codeHash,owner});
+        const replies=await Promise.all([call('/auth/verify',auth),call('/auth/verify',auth)]);
+        assert.equal(replies.filter(x=>x.starterGranted).length,1);
+        assert.equal(replies.find(x=>x.verified).account.starterCredits,3);
+        if(i<=2) {
+          const intentId=crypto.randomUUID();
+          await call('/reserve',{userId,owner,intentId,reservationId:String(i).repeat(32),pixels:262144});
+          await call('/intent/resolve',{intentId,outcome:'completed',creditAction:'consumed'});
+          assert.equal((await call('/session',{sessionHash:userId,includeBalanceStatus:true})).account.pendingJobs,1);
+        }
+      }
+      const result=await call('/analytics/summary',{days:7});
+      assert.deepEqual(result.commerce.starterDailyUTC,[{day:'2026-12-20',observed:5,would_hold:2}]);
+      assert.equal(JSON.stringify(result).includes(owner),false);
+    });
     await t.test('account credits, refunds and billing grants are atomic and idempotent',async()=>{
       const call=ledger('account-credit-ledger');
       const email='buyer@example.com', codeHash='c'.repeat(64), userId='d'.repeat(64), sessionHash='e'.repeat(64);
@@ -232,6 +254,7 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
       assert.equal((await call('/billing/event',{eventId:'evt_renew_1',action:'subscription_renew',subscriptionId:'sub_test',paymentId:'in_renew_1',periodEnd})).account.subscriptionCredits,160);
       assert.equal((await call('/billing/event',{eventId:'evt_renew_2',action:'subscription_renew',subscriptionId:'sub_test',paymentId:'in_renew_2',periodEnd})).account.subscriptionCredits,160);
       await call('/test-clock',Date.now()+31000);
+      assert.deepEqual(await call('/billing/event',{eventId:'evt_duplicate_invoice',action:'subscription_renew',subscriptionId:'sub_test',paymentId:'in_renew_2',periodEnd}),{duplicate:true});
       const subscriptionReservation='0'.repeat(32);
       const usedSubscription=await call('/reserve',{owner,userId,reservationId:subscriptionReservation,pixels:262144});
       assert.equal(usedSubscription.account.subscriptionCredits,159);
@@ -290,6 +313,7 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
         assert.deepEqual(await call('/official/claim',{requestId}),{claimed:false});
         await call('/preview/refund',{requestId});
       }
+      assert.deepEqual((await call('/analytics/summary',{days:7})).commerce.freeDispatchUTC,[{day:'2026-12-16',guest:20,starter:0,retries:0}]);
       const requestId=await submit(21);
       assert.deepEqual(await call('/official/claim',{requestId}),{claimed:false,budgetExceeded:true});
       const userId='d'.repeat(64),email='budget@example.com',codeHash='c'.repeat(64),sessionHash='e'.repeat(64);

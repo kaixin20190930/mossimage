@@ -1,5 +1,7 @@
 # Billing implementation plan
 
+> 2026-12-20 文档索引：以下为原有账务实现记录，不是本轮重新搭建清单。最新待授权的小修见[完整商业化需求](MOSSIMAGE_COMMERCIAL_FIX_PRD_2026-12-20.md)、[专项检查](MOSSIMAGE_COMMERCIAL_AUDIT_2026-12-20.md)及[原主计划两天排期](SEO_WEEKLY_EXECUTION_2026-11-07.md#commercial-fix-20261220)。复用既有 Checkout、webhook 和权益账本；本次不改付款、余额、价格或配置。正式商户的新快照核对仍单列未验证，不将模拟回调当作真实收款证明。
+
 Reviewed 2026-10-23. This plan keeps the public Next.js application as a static export and puts all identity, billing, quota, and provider operations in the Cloudflare Worker and its single SQLite-backed Durable Object.
 
 ## Commercial model

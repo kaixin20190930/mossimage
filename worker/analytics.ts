@@ -8,7 +8,8 @@ const events = [
   'studio_view',
   'generate_submit', 'generate_success', 'generate_fail',
   'verify_email_sent', 'verify_success', 'pricing_view',
-  'plan_click', 'checkout_open', 'checkout_complete',
+  'plan_click', 'checkout_open',
+  'purchase_login', 'purchase_restored', 'checkout_failed', 'checkout_cancel', 'checkout_return', 'download_click', 'download_fetched', 'download_started', 'download_failed', 'version_submit', 'studio_visible', 'prompt_try',
   'upgrade_impression', 'upgrade_pack_click', 'upgrade_pricing_click',
   'generation_error_view', 'generation_retry',
   'refunded_retry_cta_view', 'uncertain_recheck_click',
@@ -22,6 +23,7 @@ const eventSchema = z.object({
   visitorId: z.string().uuid(),
   properties: z.object({
     plan: z.enum(['pack', 'credit_pack', 'monthly', 'annual']).optional(),
+    entry: z.enum(['home','pricing','preview','empty']).optional(),
     mode: z.enum(['text', 'layout']).optional(),
     size: z.enum(['square', 'portrait', 'landscape']).optional(),
     errorCode: z.enum([

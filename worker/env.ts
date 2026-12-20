@@ -13,6 +13,7 @@ export interface Env {
   MOSS_MODEL_ID?: string;
   GENERATION_QUEUE?: Queue<GenerationQueueMessage>;
   DAILY_PIXEL_LIMIT: string;
+  STARTER_OBSERVATION?: string;
   FREE_DAILY_CALL_LIMIT?: string;
   LOCAL_DEV?: string;
   AUTH_ENABLED?: string;

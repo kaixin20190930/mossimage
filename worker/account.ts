@@ -7,6 +7,7 @@ import { stateCall, type Account } from './state';
 const emailSchema = z.string().trim().toLowerCase().email().max(320);
 const verifySchema = z.object({
   email: emailSchema,
+  visitorId: z.string().uuid().optional().catch(undefined),
   code: z.string().regex(/^\d{6}$/),
 }).strict();
 
@@ -33,7 +34,11 @@ function sessionHash(request: Request, env: Env) {
 export async function sessionAccount(request: Request, env: Env): Promise<Account | null> {
   const hash = sessionHash(request, env);
   if (!hash) return null;
-  const result = await stateCall<{ account: Account | null }>(env, '/session', { sessionHash: hash });
+  const attempt = request.headers.get('X-Checkout-Attempt');
+  const result = await stateCall<{ account: Account | null }>(env, '/session', { sessionHash: hash,
+    attempt: attempt && /^[0-9a-f-]{36}$/.test(attempt) ? attempt : undefined,
+    includeBalanceStatus: /^\/api\/(account(?:\/dashboard)?|billing\/checkout)\/?$/.test(new URL(request.url).pathname),
+  });
   return result.account;
 }
 
@@ -85,8 +90,16 @@ export async function verifyCode(request: Request, env: Env) {
   try { input = verifySchema.parse(await request.json()); }
   catch { return Response.json({ error: 'Enter the six-digit code from your email.' }, { status: 400 }); }
   const token = randomBytes(32).toString('base64url');
+  let observation;
+  if (input.visitorId && env.STARTER_OBSERVATION !== 'off' && input.email !== env.ADMIN_EMAIL?.toLowerCase()
+    && !/@(mossimage\.run|example\.(com|org|net|invalid))$/.test(input.email)) {
+    try {
+      observation = { browser: signValue(input.visitorId, 'starter-browser', env),
+        network: signValue(identity(request, env), 'starter-network', env) };
+    } catch { /* Missing signals never prevent verification. */ }
+  }
   const result = await stateCall<{ verified: boolean; account?: Account; starterGranted?: boolean }>(env, '/auth/verify', {
-    email: input.email,
+    email: input.email, observation,
     codeHash: signValue(`${input.email}:${input.code}`, 'email-code', env),
     userId: signValue(input.email, 'user', env),
     sessionHash: signValue(token, 'session', env),

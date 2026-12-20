@@ -2,8 +2,57 @@
 import { useEffect,useState } from 'react';
 import Link from 'next/link';
 import { Check, Sparkles } from 'lucide-react';
-import { pricingPlans, type PaidPlanId } from '@/lib/plans';
+import { pricingPlans } from '@/lib/plans';
 import { track } from '@/lib/analytics';
+import { selectPlan, pendingCheckout, rememberCheckout, readAccount } from '@/lib/purchase';
 import { creditRestorePolicy } from '@/lib/generation-policy';
 
-export function Pricing({compact=false}:{compact?:boolean}){const[account,setAccount]=useState<{authEnabled:boolean;paymentsEnabled:boolean;account:unknown}|null>(null);const[busy,setBusy]=useState<PaidPlanId|''>('');const[error,setError]=useState('');useEffect(()=>{const refresh=()=>fetch('/api/account/').then(r=>r.json()).then(setAccount).catch(()=>undefined);refresh();window.addEventListener('moss-account-change',refresh);if(compact){track('pricing_view');const params=new URLSearchParams(window.location.search);if(params.get('checkout')==='success'){const last=Number(window.sessionStorage.getItem('moss-checkout-complete-at')||0);if(Date.now()-last>600000){track('checkout_complete');window.sessionStorage.setItem('moss-checkout-complete-at',String(Date.now()))}}}return()=>window.removeEventListener('moss-account-change',refresh)},[compact]);async function choose(plan:PaidPlanId){track('plan_click',{plan});setError('');if(!account?.authEnabled){setError('Account sign-in and purchases will open after payment configuration is complete.');return}if(!account.account){window.dispatchEvent(new Event('moss-open-account'));return}if(!account.paymentsEnabled){setError('New purchases are temporarily paused while image generation is under maintenance.');return}setBusy(plan);try{const response=await fetch('/api/billing/checkout/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan})});const body=await response.json() as {url?:string;error?:string};if(body.url){track('checkout_open',{plan});window.location.assign(body.url);return}setError(body.error||'Checkout could not be started.')}catch{setError('Checkout could not be started. Check your connection and try again.')}finally{setBusy('')}}return <section className={`pricing-section ${compact?'compact':''}`} id="pricing"><div className="section-heading"><div><span className="eyebrow">SIMPLE, USEFUL CREDITS</span><h2>Choose how much room you need.</h2></div><span className="muted">{creditRestorePolicy}</span></div><div className="pricing-grid">{pricingPlans.map(plan=><article key={plan.id} className={`price-card ${plan.id==='monthly'?'featured':''} ${plan.id==='annual'?'annual':''}`}>{plan.badge&&<span className="price-badge">{plan.badge}</span>}<span className="eyebrow">{plan.eyebrow}</span><div className="price"><strong>{plan.priceLabel}</strong><span>{plan.unit}</span></div><h3>{plan.amount}</h3><p>{plan.note}</p><ul>{plan.features.map(feature=><li key={feature}><Check size={13}/>{feature}</li>)}</ul>{plan.id==='free'?<Link className="price-cta" href="/#studio"><Sparkles size={14}/>{plan.cta}</Link>:<button className="price-cta" type="button" aria-busy={busy===plan.id} onClick={()=>choose(plan.id)} disabled={Boolean(busy)||account?.paymentsEnabled!==true}>{busy===plan.id?'Opening Checkout…':plan.cta}</button>}</article>)}</div>{account?.paymentsEnabled===false&&<p className="pricing-message" role="status">New purchases are temporarily paused. Existing credits and billing management remain available in your account.</p>}{error&&<p className="pricing-message" role="alert">{error}</p>}<p className="pricing-fine">Prices are in USD. Taxes may apply. Subscription credits follow the stated billing cycle; one-time pack credits do not expire. See the <Link href="/refund/">Refund Policy</Link>.</p></section>}
+export function Pricing({compact=false}:{compact?:boolean}){
+  const [account,setAccount] = useState<{paymentsEnabled:boolean;account:{frozen?:boolean}|null}>();
+  const [failed,setFailed] = useState(false);
+  const [notice,setNotice] = useState('');
+  const [pending,setPending] = useState(false);
+  useEffect(() => {
+    if (compact) {
+      track('pricing_view');
+      const url = new URL(location.href);
+      const result = url.searchParams.get('checkout');
+      if (result === 'success' || result === 'cancelled') {
+        track(result === 'success' ? 'checkout_return' : 'checkout_cancel');
+        try {
+          const attempt = sessionStorage.getItem('moss-checkout-start');
+          if (result === 'success' && attempt) rememberCheckout(attempt);
+          sessionStorage.removeItem('moss-checkout-start');
+        } catch { /* No local storage */ }
+        setNotice(result === 'cancelled' ? 'Checkout cancelled. Choose a plan whenever you’re ready.' : 'Check your account for payment confirmation before purchasing again.');
+        url.searchParams.delete('checkout');
+        history.replaceState(history.state,'',url);
+      }
+    }
+    let alive = true;
+    const refresh = async () => {
+      try {
+        const data = await readAccount();
+        if (!alive) return;
+        setAccount(data);
+        setFailed(false);
+        setPending(Boolean(pendingCheckout() || data.account?.paymentPending));
+        if (data.account?.checkoutGranted) setNotice('Payment confirmed. Your credits have been applied.');
+      } catch { if (alive) setFailed(true); }
+    };
+    void refresh();
+    // Bound the delayed-webhook check. Manual refresh remains available afterwards.
+    const timers = compact && pendingCheckout() ? [3000,12000,30000].map(delay => window.setTimeout(() => {
+      if (pendingCheckout()) window.dispatchEvent(new Event('moss-account-change'));
+    }, delay)) : [];
+    window.addEventListener('moss-account-change',refresh);
+    window.addEventListener('focus',refresh);
+    return () => { alive=false; timers.forEach(clearTimeout); window.removeEventListener('moss-account-change',refresh); window.removeEventListener('focus',refresh); };
+  },[compact]);
+  return <section className={`pricing-section ${compact?'compact':''}`} id="pricing"><div className="section-heading"><div><span className="eyebrow">SIMPLE, USEFUL CREDITS</span><h2>Choose how much room you need.</h2></div><span className="muted">{creditRestorePolicy}</span></div>
+    {(notice || pending || failed) && <div className="pricing-message" role="status">
+      {failed ? 'Could not check your account.' : pending ? 'Waiting for payment confirmation. Please do not pay twice.' : notice}
+      {' '}<Link href="/account/">Check account</Link>{' '}
+      <button type="button" onClick={()=>window.dispatchEvent(new Event('moss-account-change'))}>Refresh</button>
+    </div>}
+    <div className="pricing-grid">{pricingPlans.map(plan=><article key={plan.id} className={`price-card ${plan.id==='monthly'?'featured':''} ${plan.id==='annual'?'annual':''}`}>{plan.badge&&<span className="price-badge">{plan.badge}</span>}<span className="eyebrow">{plan.eyebrow}</span><div className="price"><strong>{plan.priceLabel}</strong><span>{plan.unit}</span></div><h3>{plan.amount}</h3><p>{plan.note}</p><ul>{plan.features.map(feature=><li key={feature}><Check size={13}/>{feature}</li>)}</ul>{plan.id==='free'?<Link className="price-cta" href="/#studio"><Sparkles size={14}/>{plan.cta}</Link>:<button className="price-cta" type="button" onClick={()=>selectPlan(plan.id,compact?'pricing':'home')} disabled={pending || failed || account?.account?.frozen || account?.paymentsEnabled!==true}>{plan.cta}</button>}</article>)}</div>{account?.paymentsEnabled===false&&<p className="pricing-message" role="status">New purchases are temporarily paused. Existing credits and billing management remain available in your account.</p>}<p className="pricing-fine">Prices are in USD. Taxes may apply. Subscription credits follow the stated billing cycle; one-time pack credits do not expire. See the <Link href="/refund/">Refund Policy</Link>.</p></section>}

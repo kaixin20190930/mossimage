@@ -12,6 +12,7 @@ test('PrintableMenu arrival → generation outcome → signed paid Stripe webhoo
   const secret = 'referral-test-secret-32-characters-long';
   const webhookSecret = 'whsec_referral_test';
   const sign = (value: string, purpose: string) => createHmac('sha256', secret).update(`${purpose}:${value}`).digest('hex');
+  let idempotencyKey: string | null = null;
   let checkoutForm: URLSearchParams | undefined;
   let generationNumber = 0;
   await build({ entryPoints: ['tests/worker-fixture.ts'], outfile: join(dir, 'worker.mjs'), bundle: true, format: 'esm', platform: 'node', target: 'es2022', external: ['cloudflare:workers', 'node:*'] });
@@ -22,6 +23,7 @@ test('PrintableMenu arrival → generation outcome → signed paid Stripe webhoo
     outboundService: async request => {
       const url = new URL(request.url);
       if (url.origin === 'https://api.stripe.com' && url.pathname === '/v1/checkout/sessions') {
+        idempotencyKey = request.headers.get('idempotency-key');
         checkoutForm = new URLSearchParams(await request.text());
         return MFResponse.json({ id: 'cs_test_referral', url: 'https://checkout.stripe.com/test' });
       }
@@ -60,8 +62,11 @@ test('PrintableMenu arrival → generation outcome → signed paid Stripe webhoo
     }
     await state('/intent/resolve', { intentId: ids[0], outcome: 'completed', creditAction: 'consumed' });
     await state('/intent/resolve', { intentId: ids[1], outcome: 'official_api_failed_refunded', creditAction: 'restored' });
-    const checkout = await mf.dispatchFetch('https://mossimage.run/api/billing/checkout/', { method: 'POST', headers: { origin: 'https://mossimage.run', 'content-type': 'application/json', cookie }, body: JSON.stringify({ plan: 'pack' }) });
+    const purchaseId=crypto.randomUUID();
+    const checkout = await mf.dispatchFetch('https://mossimage.run/api/billing/checkout/', { method: 'POST', headers: { origin: 'https://mossimage.run', 'content-type': 'application/json', cookie }, body: JSON.stringify({ plan: 'pack', entry:'pricing', accountId:userId, attempt:purchaseId }) });
     assert.equal(checkout.status, 200);
+    assert.equal(idempotencyKey,`moss-${userId}-${purchaseId}`);
+    assert.equal(checkoutForm?.get('metadata[entry]'),'pricing');
     assert.equal(checkoutForm?.get('metadata[referral_source]'), 'printablemenu');
     assert.equal(checkoutForm?.get('metadata[referral_visitor]'), referral.visitorHash);
     const old = `${referralId}.${Date.now() - 8 * 86400000}`;
@@ -80,6 +85,7 @@ test('PrintableMenu arrival → generation outcome → signed paid Stripe webhoo
     assert.equal((await webhook(paid, false)).status, 400);
     const unpaid = { ...paid, id: 'evt_referral_unpaid', data: { object: { ...paid.data.object, payment_status: 'unpaid' } } };
     assert.equal((await webhook(unpaid)).status, 200);
+    assert.equal((await state('/account/dashboard', {userId})).account.packCredits,0);
     for (let i = 0; i < 2; i++) assert.equal((await webhook(paid)).status, 200);
     assert.equal((await webhook({ ...paid, id: 'evt_referral_delayed', type: 'checkout.session.async_payment_succeeded' })).status, 200);
     const refund = { id: 'evt_referral_refund', created: eventTime, type: 'charge.refunded', data: { object: { payment_intent: 'pi_referral', amount: 999, amount_refunded: 200 } } };
@@ -92,5 +98,27 @@ test('PrintableMenu arrival → generation outcome → signed paid Stripe webhoo
     assert.deepEqual(row.payments, [{ currency: 'usd', orders: 1, gross: 999, refunded: 200, net: 799 }]);
     assert.equal((await state('/account/dashboard', { userId })).account.packCredits, 30);
     assert.equal(JSON.stringify(summary).includes(referral.visitorHash), false);
+    assert.deepEqual(summary.commerce.receipts,[{entry:'unknown',plan:'pack',paid:1,granted:1,refunded:0}]);
+    const full={...refund,id:'evt_full',data:{object:{...refund.data.object,amount_refunded:999}}};
+    assert.equal((await webhook(full)).status,200);
+    assert.equal((await webhook({...full,id:'evt_repeat_full'})).status,200);
+    assert.equal((await state('/account/dashboard',{userId})).account.frozen,false);
+    for (const [plan,credits] of [['monthly',80],['annual',800]] as const) {
+      const attempt=crypto.randomUUID();
+      const session={id:'cs_'+plan,invoice:'in_'+plan,subscription:'sub_'+plan,metadata:{plan,user_id:userId,checkout_attempt:attempt},payment_status:'paid'};
+      for (const id of ['one','two']) assert.equal((await webhook({id:'evt_'+plan+id,created:eventTime,type:'checkout.session.async_payment_succeeded',data:{object:session}})).status,200);
+      const account=(await state('/session',{sessionHash:sign(token,'session'),includeBalanceStatus:true,attempt})).account;
+      assert.equal(account.subscriptionCredits,credits);
+      assert.equal(account.checkoutGranted,true);
+    }
+    const after=await state('/analytics/summary',{days:7});
+    assert.equal(after.commerce.buyers,1);
+    assert.equal(after.commerce.receipts.length,3);
+    await state('/billing/receipt',{paymentId:'pi_wait',sessionId:'cs_wait',userId,plan:'pack',paidAt:eventTime*1000});
+    assert.equal((await state('/session',{sessionHash:sign(token,'session'),includeBalanceStatus:true})).account.paymentPending,true);
+    const blocked=await mf.dispatchFetch('https://mossimage.run/api/billing/checkout/',{method:'POST',headers:{origin:'https://mossimage.run',cookie},body:JSON.stringify({plan:'pack'})});
+    assert.equal(blocked.status,409);
+    await state('/billing/event',{eventId:'evt_wait',action:'pack',paymentId:'pi_wait',userId});
+    assert.equal((await state('/session',{sessionHash:sign(token,'session'),includeBalanceStatus:true})).account.paymentPending,false);
   } finally { await mf.dispose(); await rm(dir, { recursive: true, force: true }); }
 });
