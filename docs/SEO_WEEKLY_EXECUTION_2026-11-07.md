@@ -152,9 +152,9 @@ Outcome: no additional public page changes, metadata dates, code, redirects, tes
 
 <a id="commercial-fix-20261220"></a>
 
-## December 20 commercial repair — local acceptance complete
+## December 20 commercial repair — deployed
 
-**12 月 20 日更新**　已按最新指示提前完成两天范围内的 P0 与小范围 P1，本地验收和生产只读核对见[商业化交付记录](MOSSIMAGE_COMMERCIAL_HANDOFF_2026-12-20.md)。尚未发布。12 月 24 日 10:00 原任务已更新为全站商业化与 PrintableMenu 联合复盘，零引流仍核对全站分布。1 月 14 日 23:00 Base/SFT 观察不变。发布后 14 天按真实切换时间另算。MI-1 不并入。
+**12 月 20 日更新**　已按最新指示提前完成两天范围内的 P0 与小范围 P1，本地验收和生产只读核对见[商业化交付记录](MOSSIMAGE_COMMERCIAL_HANDOFF_2026-12-20.md)。已于北京时间 12 月 20 日 17:28:22 发布，生产验收及版本记录见交付记录。12 月 24 日 10:00 原任务已更新为全站商业化与 PrintableMenu 联合复盘，零引流仍核对全站分布。1 月 14 日 23:00 Base/SFT 观察不变。发布后 14 天按真实切换时间另算。MI-1 不并入。
 
 ### 原始交接与冻结记录（以下为此前方案）
 
