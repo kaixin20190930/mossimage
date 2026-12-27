@@ -81,7 +81,9 @@ export function Studio() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [issue, setIssue] = useState<GenerationIssue>();
-  const [image, setImage] = useState('');
+  const [output, setOutput] = useState<{ image: string; intentId: string }>();
+  const image = output?.image || '';
+  const reportedImage = useRef<string | undefined>(undefined);
   const [resultSeed, setResultSeed] = useState<number>();
   const [remaining, setRemaining] = useState<number | null>(null);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
@@ -95,6 +97,7 @@ export function Studio() {
   const alive = useRef(true);
   const seen = useRef(new Set<string>());
   const pending = issue?.kind === 'uncertain';
+  const safetyBlocked = issue?.kind === 'refunded' && issue.code === 'generation_safety_refunded';
   const empty = signedIn && remaining === 0;
   const canOffer = !accountError && !frozen && enabled && !busy && !pending && paymentsEnabled && !confirming && model === 'sft';
   const offer = canOffer && empty && !reserved;
@@ -186,7 +189,7 @@ export function Studio() {
         if (!alive.current || current !== sequence) return;
         const user = data.account;
         if (previousAccount.current && previousAccount.current !== user?.id) {
-          setImage(''); setPrompt(examples[0].prompt); setLayout(layoutExample);
+          setOutput(undefined); setPrompt(examples[0].prompt); setLayout(layoutExample);
           setGuidanceScale(3); setSteps(50); setStatus(''); setResultSeed(undefined); setAdvanced(false);
           generationSource.current = 'default';
           setMode('text'); setSeed(''); setSize('square'); setVerifiedWelcome(false);
@@ -274,22 +277,29 @@ export function Studio() {
 
   function finish(result: GenerationBody, preview: boolean) {
     if (!pendingGeneration.current) return;
+    const { intentId } = pendingGeneration.current;
     track('generate_success', { mode, size, source: generationSource.current });
     lastResult.current = lastSubmission.current;
     savePending();
     setIssue(undefined);
-    setImage(result.image || '');
+    setOutput({ image: result.image || '', intentId });
     setResultSeed(result.seed);
     setStatus('Your image is ready.');
     if (preview) { markPreviewUsed(true); setPreviewComplete(true); }
     window.dispatchEvent(new Event('moss-account-change'));
   }
 
+  function reportImage(event: 'image_loaded' | 'image_load_failed') {
+    if (!output || reportedImage.current === output.intentId) return;
+    reportedImage.current = output.intentId;
+    track(event, { intentId: output.intentId });
+  }
+
   function showIssue(next: GenerationIssue) {
     setIssue(next);
     setError('');
     track('generation_error_view', { errorCode: next.code });
-    if (next.kind === 'refunded') track('refunded_retry_cta_view', { errorCode: next.code });
+    if (next.kind === 'refunded' && next.code !== 'generation_safety_refunded') track('refunded_retry_cta_view', { errorCode: next.code });
   }
 
   async function fetchGenerationStatus(token: string) {
@@ -591,7 +601,8 @@ export function Studio() {
       <div className="preview-panel">
         <div className="preview-top"><span><span className={`status-dot ${busy ? 'pulsing' : ''}`}/>{busy ? 'CREATING' : 'YOUR CANVAS'}</span><span>{signedIn === false ? '1024 × 1024 PREVIEW' : `${sizes[size].width} × ${sizes[size].height}`}</span></div>
         <div className="canvas" aria-live="polite">
-          {image ? <img src={image} alt="Your MOSS-Image generation"/> : <div className="empty-canvas example-canvas"><Image className="empty-preview-image" src={examples[0].src} alt="Example MOSS-Image output" fill sizes="(max-width: 760px) 100vw, 50vw" priority/><div className="empty-example-card"><span className="canvas-note">{menuPoster ? 'EXAMPLE OUTPUT · YOUR POSTER WILL APPEAR HERE' : 'REAL EXAMPLE OUTPUT'}</span><h2>{menuPoster ? <>Your specials,<br/><em>ready to share.</em></> : <>Start with a prompt<br/><em>that already works.</em></>}</h2><p>{menuPoster ? 'Your PrintableMenu dishes are loaded. Review the prompt and choose Generate to create your poster.' : prompt === examples[0].prompt ? 'This bilingual menu prompt is already filled in below. Edit it or generate the preview.' : 'Load this bilingual menu example, then make it your own.'}</p>{!menuPoster && <button type="button" onClick={() => applyExample(examples[0].id)}>{prompt === examples[0].prompt ? 'Loaded in prompt' : 'Use this example'}</button>}</div></div>}
+          {image ? <img key={output?.intentId} src={image} alt="Your MOSS-Image generation"
+            onLoad={() => reportImage('image_loaded')} onError={() => reportImage('image_load_failed')}/> : <div className="empty-canvas example-canvas"><Image className="empty-preview-image" src={examples[0].src} alt="Example MOSS-Image output" fill sizes="(max-width: 760px) 100vw, 50vw" priority/><div className="empty-example-card"><span className="canvas-note">{menuPoster ? 'EXAMPLE OUTPUT · YOUR POSTER WILL APPEAR HERE' : 'REAL EXAMPLE OUTPUT'}</span><h2>{menuPoster ? <>Your specials,<br/><em>ready to share.</em></> : <>Start with a prompt<br/><em>that already works.</em></>}</h2><p>{menuPoster ? 'Your PrintableMenu dishes are loaded. Review the prompt and choose Generate to create your poster.' : prompt === examples[0].prompt ? 'This bilingual menu prompt is already filled in below. Edit it or generate the preview.' : 'Load this bilingual menu example, then make it your own.'}</p>{!menuPoster && <button type="button" onClick={() => applyExample(examples[0].id)}>{prompt === examples[0].prompt ? 'Loaded in prompt' : 'Use this example'}</button>}</div></div>}
           {busy && <div className="loading-overlay"><LoaderCircle className="spin"/><p>{status}</p></div>}
         </div>
         {image && signedIn && remaining !== null && <div className="quota">{remaining} {remaining === 1 ? 'credit' : 'credits'} available{offer && <> · <a href="#studio-action">Get more credits</a></>}</div>}
@@ -599,7 +610,11 @@ export function Studio() {
         {image && menuPoster && <p className="concept-note">Check all dishes and prices before sharing. <a href={menuReturnHref}>Edit your menu or make a printable PDF in PrintableMenu →</a></p>}
         {image && <div className="result-next"><span>What&apos;s next?</span><div><button type="button" onClick={tryAnotherPrompt}><RotateCcw size={15}/><strong>Make another version</strong><small>Return to your wording and refine it.</small></button><Link href="/json-layout/"><span className="code-icon">{'{ }'}</span><strong>Build a JSON layout</strong><small>Guide text and objects into regions.</small></Link><Link href="/account/#images"><span>▧</span><strong>Browse your images</strong><small>Return to saved work and prompts.</small></Link></div></div>}
         {previewComplete && signedIn === false && <div className="preview-complete" role="status"><div><strong>Free preview complete.</strong><span>New accounts get 3 starter images and private generation history.</span></div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button></div>}
-        {issue && <div className={`generation-notice ${issue.kind}`} role="alert">
+        {safetyBlocked ? <div className="generation-notice refunded" role="alert">
+          <strong>This request was blocked by the safety checker.</strong>
+          <p>{signedIn === false ? 'This preview did not count toward your daily limit.' : 'Your image credit has been restored.'} Please revise your prompt before generating again.</p>
+          <div><button type="button" onClick={tryAnotherPrompt}>Edit prompt</button></div>
+        </div> : issue && <div className={`generation-notice ${issue.kind}`} role="alert">
           <strong>{issue.kind === 'refunded' ? 'This generation didn’t complete.' : issue.kind === 'uncertain' ? 'This generation is still being checked.' : 'Generation could not continue.'}</strong>
           <p>{issue.kind === 'refunded' ? (signedIn === false ? 'This preview did not count toward your daily limit. Adjust the prompt and try again.' : 'Your credit has been restored. Adjust your prompt or canvas shape and try again.') : issue.message}</p>
           {issue.kind === 'refunded' && <div><button type="button" onClick={() => void generate(issue.code)}>Try again</button><button type="button" className="secondary" onClick={changeCanvasShape}>Change canvas shape</button></div>}

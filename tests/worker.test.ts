@@ -331,6 +331,30 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
       await call('/submission/link',{intentId:id,reservationId:res,requestId:'moss-paid',provider:'moss',prompt:'A menu',mode:'text',size:'square'});
       assert.deepEqual(await call('/official/claim',{requestId:'moss-paid'}),{claimed:true});
     });
+    await t.test('image events require a served result and matching owner, and count only once per task',async()=>{
+      const call=ledger('image-delivery');
+      const visitorHash='d'.repeat(64);
+      for (const [index,event] of ['image_loaded','image_load_failed'].entries()) {
+        const intentId=crypto.randomUUID(),requestId='moss-'+index,reservationId=String(index).repeat(32);
+        const network=index ? second : owner;
+        await call('/reserve',{owner:network,pixels:262144,reservationId,intentId});
+        await call('/submission/link',{intentId,reservationId,requestId,provider:'moss',preview:true,prompt:'A menu',mode:'text',size:'square'});
+        await call('/intent/resolve',{requestId,outcome:'completed'});
+        await call('/result',{requestId,result:{status:'COMPLETED',image:'https://example.com/image.png'}});
+        const signal={event,visitorHash,owner:network,properties:{intentId}};
+        await call('/analytics/record',signal);
+        await call('/poll',{requestId});
+        await call('/analytics/record',{...signal,owner:'c'.repeat(64)});
+        assert.equal((await call('/analytics/summary',{days:1})).totals.length,index);
+        await call('/analytics/record',signal);
+        await call('/poll',{requestId});
+        await call('/analytics/record',signal);
+        await call('/analytics/record',{...signal,event:'image_load_failed'});
+      }
+      const summary=await call('/analytics/summary',{days:1});
+      assert.deepEqual(summary.totals.map((r:{event:string;events:number})=>[r.event,r.events]),[['image_load_failed',1],['image_loaded',1]]);
+      assert.deepEqual(summary.breakdowns,[]);
+    });
     await t.test('poll lease, result cache and one-hour expiry',async()=>{
       const call=ledger('cache');const now=Date.now();await call('/test-clock',now);
       assert.deepEqual(await call('/poll',{requestId:'job'}),{acquired:true});

@@ -61,8 +61,13 @@ export async function consumeGenerationBatch(batch: MessageBatch<GenerationQueue
         continue;
       }
       await restoreCredit(env, job);
-      await stateCall(env, '/intent/resolve', { requestId: job.requestId, outcome: 'official_api_failed_refunded', reason: error.code, creditAction: 'restored', resolutionSource: 'moss_queue' });
-      await stateCall(env, '/result', { requestId: job.requestId, result: { status: 'FAILED', code: error.code === 'daily_budget_exhausted' ? 'daily_budget_exhausted' : 'generation_provider_failed_refunded', creditRestored: true, error: job.userId ? 'Generation failed. Your credit was restored.' : 'Generation failed. This preview did not count toward your daily limit.' } });
+      const safety = error.code === 'safety_guardrail_blocked';
+      const code = safety ? 'generation_safety_refunded'
+        : error.code === 'daily_budget_exhausted' ? 'daily_budget_exhausted' : 'generation_provider_failed_refunded';
+      const reason = safety ? 'This request was blocked by the safety checker.' : 'Generation failed.';
+      const credit = job.userId ? 'Your credit was restored.' : 'This preview did not count toward your daily limit.';
+      await stateCall(env, '/intent/resolve', { requestId: job.requestId, outcome: safety ? 'safety_refunded' : 'official_api_failed_refunded', reason: error.code, creditAction: 'restored', resolutionSource: 'moss_queue' });
+      await stateCall(env, '/result', { requestId: job.requestId, result: { status: 'FAILED', code, creditRestored: true, error: `${reason} ${credit}` } });
       message.ack();
     }
   }

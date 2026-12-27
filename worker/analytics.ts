@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import type { Env } from './env';
 import { sessionAccount } from './account';
-import { signValue } from '../lib/server';
+import { identity, signValue } from '../lib/server';
 import { stateCall } from './state';
 
 const events = [
   'studio_view',
   'generate_submit', 'generate_success', 'generate_fail',
+  'image_loaded', 'image_load_failed',
   'verify_email_sent', 'verify_success', 'pricing_view',
   'plan_click', 'checkout_open',
   'purchase_login', 'purchase_restored', 'checkout_failed', 'checkout_cancel', 'checkout_return', 'download_click', 'download_fetched', 'download_started', 'download_failed', 'version_submit', 'studio_visible', 'prompt_try',
@@ -22,6 +23,7 @@ const eventSchema = z.object({
   event: z.enum(events),
   visitorId: z.string().uuid(),
   properties: z.object({
+    intentId: z.string().uuid().optional(),
     plan: z.enum(['pack', 'credit_pack', 'monthly', 'annual']).optional(),
     entry: z.enum(['home','pricing','preview','empty']).optional(),
     mode: z.enum(['text', 'layout']).optional(),
@@ -55,9 +57,15 @@ export async function recordAnalytics(request: Request, env: Env) {
     input = eventSchema.parse(JSON.parse(body));
   }
   catch { return Response.json({ error: 'Invalid analytics event.' }, { status: 400 }); }
+  const imageEvent = input.event === 'image_loaded' || input.event === 'image_load_failed';
+  if (imageEvent !== Boolean(input.properties?.intentId)) {
+    return Response.json({ error: 'Invalid task association.' }, { status: 400 });
+  }
+  const account = imageEvent ? await sessionAccount(request, env) : null;
   await stateCall(env, '/analytics/record', {
     event: input.event,
     visitorHash: signValue(input.visitorId, 'analytics-visitor', env),
+    ...(imageEvent ? { owner: identity(request, env), userId: account?.id } : {}),
     properties: input.properties || {},
   });
   return new Response(null, { status: 204 });

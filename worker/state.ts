@@ -99,6 +99,8 @@ export class GenerationState extends DurableObject<Env> {
       if (!intentColumns.has(name)) ctx.storage.sql.exec(`ALTER TABLE generation_intents ADD COLUMN ${name} ${definition}`);
     };
     addIntentColumn('dispatches', 'INTEGER NOT NULL DEFAULT 0');
+    addIntentColumn('result_served_at', 'INTEGER');
+    addIntentColumn('image_event', 'TEXT');
     addIntentColumn('last_polled_at', 'INTEGER');
     addIntentColumn('poll_attempts', 'INTEGER NOT NULL DEFAULT 0');
     addIntentColumn('poll_error_count', 'INTEGER NOT NULL DEFAULT 0');
@@ -261,6 +263,7 @@ export class GenerationState extends DurableObject<Env> {
       if (path === '/analytics/record') {
         const allowed = new Set([
           'generate_submit','generate_success','generate_fail','verify_email_sent','verify_success',
+          'image_loaded','image_load_failed',
           'pricing_view','plan_click','checkout_open',
           'purchase_login', 'purchase_restored', 'checkout_failed', 'checkout_cancel', 'checkout_return', 'download_click', 'download_fetched', 'download_started', 'download_failed', 'version_submit', 'studio_visible', 'prompt_try',
           'upgrade_impression','upgrade_pack_click','upgrade_pricing_click',
@@ -273,6 +276,17 @@ export class GenerationState extends DurableObject<Env> {
         const visitorHash = String(input.visitorHash || '');
         const properties = input.properties && typeof input.properties === 'object' ? input.properties as Record<string, unknown> : {};
         if (!allowed.has(event) || !/^[a-f0-9]{64}$/.test(visitorHash)) throw new Error('Invalid analytics event');
+        if (event === 'image_loaded' || event === 'image_load_failed') {
+          // Record the first load outcome in the same transaction as the aggregate.
+          // The task ID and owner never enter the analytics dimensions.
+          const update = this.ctx.storage.sql.exec(
+            `UPDATE generation_intents SET image_event = ?
+             WHERE intent_id = ? AND outcome = 'completed' AND result_served_at IS NOT NULL
+             AND image_event IS NULL AND (user_id = ? OR (user_id IS NULL AND owner_hash = ?))`,
+            event, String(properties.intentId || ''), String(input.userId || ''), String(input.owner || ''),
+          );
+          if (!update.rowsWritten) return { ok: true };
+        }
         const dimension = JSON.stringify({
           ...(typeof properties.plan === 'string' ? { plan: properties.plan } : {}),
           ...(typeof properties.entry === 'string' ? { entry: properties.entry } : {}),
@@ -1174,8 +1188,14 @@ export class GenerationState extends DurableObject<Env> {
       if (!input.requestId || String(input.requestId).length > 256) throw new Error('Invalid job ID');
       const requestId = String(input.requestId);
       const key = `result:${requestId}`;
+      // Only a verified foreground status response counts, never queue completion.
+      const markServed = () => this.ctx.storage.sql.exec(
+        "UPDATE generation_intents SET result_served_at = ? WHERE provider_request_id = ? AND outcome = 'completed' AND result_served_at IS NULL",
+        now, requestId,
+      );
       if (path === '/poll') {
-        const cached = this.read(key, now);
+        const cached = this.read<{ status?: string }>(key, now);
+        if (cached?.status === 'COMPLETED') markServed();
         if (cached) return { cached };
         if (this.read(`poll:${requestId}`, now)) return { acquired: false };
         this.write(`poll:${requestId}`, true, now + 15000);
@@ -1188,6 +1208,7 @@ export class GenerationState extends DurableObject<Env> {
       if (path === '/result') {
         if (!input.result || JSON.stringify(input.result).length > 16384) throw new Error('Invalid result');
         this.write(key, input.result, now + 3600000);
+        if (input.served === true && (input.result as { status?: string }).status === 'COMPLETED') markServed();
         return { ok: true };
       }
       throw new Error('Unknown state operation');

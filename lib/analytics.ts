@@ -4,6 +4,8 @@ export type FunnelEvent =
   | 'studio_view'
   | 'generate_submit'
   | 'generate_success'
+  | 'image_loaded'
+  | 'image_load_failed'
   | 'generate_fail'
   | 'verify_email_sent'
   | 'verify_success'

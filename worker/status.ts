@@ -77,7 +77,7 @@ export async function status(request: Request, env: Env) {
     const body = { status: 'COMPLETED', image: archivedImage || image, seed: data.seed };
     await stateCall(env, '/job/complete', { requestId });
     await stateCall(env, '/intent/resolve', { requestId, outcome: 'completed', creditAction: 'consumed' });
-    await stateCall(env, '/result', { requestId, result: body });
+    await stateCall(env, '/result', { requestId, result: body, served: true });
     return reply(body);
   } catch (error) {
     if (error && typeof error === 'object' && 'status' in error && (error.status === 410 || error.status === 422)) {
