@@ -17,7 +17,7 @@ export const contentLastModified: Record<string, string> = {
   free: '2026-10-26',
   'chinese-ai-image-generator': '2026-11-07',
   pricing: '2026-12-20',
-  privacy: '2026-12-20',
+  privacy: '2026-12-27',
   terms: '2026-10-31',
   refund: '2026-10-25',
   contact: '2026-10-25',
@@ -55,7 +55,7 @@ export const contentLastModified: Record<string, string> = {
 };
 
 export const policyUpdatedLabels: Record<string, string> = {
-  privacy: 'December 20, 2026',
+  privacy: 'December 27, 2026',
   terms: 'October 31, 2026',
   refund: 'October 25, 2026',
   contact: 'October 25, 2026',

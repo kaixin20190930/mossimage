@@ -129,10 +129,15 @@ export async function createPortal(request: Request, env: Env) {
 type StripeObject = {
   id?: string; mode?: string; payment_status?: string; customer?: string;
   subscription?: string | { id?: string }; payment_intent?: string | { id?: string };
-  invoice?: string | { id?: string }; billing_reason?: string; current_period_end?: number;
+  invoice?: string | { id?: string }; billing_reason?: string; cancel_at_period_end?: boolean;
   amount?: number; amount_refunded?: number; amount_total?: number; currency?: string;
   metadata?: Record<string, string>; status?: string;
-  lines?: { data?: Array<{ period?: { end?: number } }> };
+  subscription_details?: { metadata?: Record<string, string> };
+  lines?: { data?: Array<{
+    period?: { start?: number; end?: number };
+    price?: { id?: string }; pricing?: { price_details?: { price?: string } };
+    proration?: boolean; parent?: { subscription_item_details?: { proration?: boolean } };
+  }> };
   parent?: { subscription_details?: { subscription?: string; metadata?: Record<string, string> } };
 };
 type StripeEvent = { id: string; type: string; created?: number; data: { object: StripeObject } };
@@ -163,9 +168,6 @@ export async function stripeWebhook(request: Request, env: Env) {
       }
       if (plan === 'pack') {
         await stateCall(env, '/billing/event', { eventId: event.id, action: 'pack', userId, customerId: object.customer, paymentId: stripeId(object.payment_intent) });
-      } else if (plan === 'monthly' || plan === 'annual') {
-        const duration = plan === 'monthly' ? 31 * 86400000 : 366 * 86400000;
-        await stateCall(env, '/billing/event', { eventId: event.id, action: 'subscription_start', userId, plan, customerId: object.customer, subscriptionId: stripeId(object.subscription), paymentId: stripeId(object.invoice), periodEnd: Date.now() + duration });
       }
       if (object.metadata?.referral_source === 'printablemenu' && /^[a-f0-9]{64}$/.test(object.metadata.referral_visitor || '')) {
         await stateCall(env, '/referral/paid', {
@@ -174,17 +176,32 @@ export async function stripeWebhook(request: Request, env: Env) {
           amount: object.amount_total, currency: object.currency, paidAt: (event.created || 0) * 1000,
         });
       }
-    } else if (event.type === 'invoice.paid' && object.billing_reason !== 'subscription_create') {
-      const subscriptionId = object.parent?.subscription_details?.subscription || stripeId(object.subscription);
-      const periodEnd = object.lines?.data?.[0]?.period?.end || object.current_period_end;
-      await stateCall(env, '/billing/event', { eventId: event.id, action: 'subscription_renew', subscriptionId, paymentId: object.id, periodEnd: periodEnd ? periodEnd * 1000 : undefined });
+    } else if (event.type === 'invoice.paid' && ['subscription_create', 'subscription_cycle'].includes(object.billing_reason || '')) {
+      // Only a paid recurring line establishes the entitlement. Checkout can arrive before or after it.
+      const details = object.parent?.subscription_details;
+      const metadata = details?.metadata ?? object.subscription_details?.metadata;
+      const subscriptionId = details?.subscription || stripeId(object.subscription);
+      const lines = (object.lines?.data || []).filter(line => {
+        if (line.proration || line.parent?.subscription_item_details?.proration) return false;
+        const price = line.pricing?.price_details?.price || line.price?.id;
+        return price && (price === env.STRIPE_PRICE_PRO_MONTHLY_80 || price === env.STRIPE_PRICE_PRO_ANNUAL_800);
+      });
+      if (!lines.length && !['monthly','annual'].includes(metadata?.plan || '')) return Response.json({ received: true, ignored: true });
+      if (lines.length !== 1 || !subscriptionId) throw new Error('Unmatched subscription line');
+      const line = lines[0];
+      const plan = (line.pricing?.price_details?.price || line.price?.id) === env.STRIPE_PRICE_PRO_MONTHLY_80 ? 'monthly' : 'annual';
+      await stateCall(env, '/billing/event', {
+        eventId: event.id, action: object.billing_reason === 'subscription_create' ? 'subscription_start' : 'subscription_renew',
+        subscriptionId, paymentId: object.id, userId: metadata?.user_id, customerId: object.customer, plan,
+        periodStart: Number(line.period?.start) * 1000, periodEnd: Number(line.period?.end) * 1000,
+      });
     } else if (event.type === 'customer.subscription.created' || event.type === 'customer.subscription.updated') {
       const plan = object.metadata?.plan as Plan | undefined;
       if (plan !== 'monthly' && plan !== 'annual') return Response.json({ received: true, ignored: true });
       await stateCall(env, '/billing/event', {
         eventId: event.id, action: 'subscription_sync', userId: object.metadata?.user_id,
         subscriptionId: object.id, plan, customerId: object.customer,
-        status: object.status, periodEnd: object.current_period_end ? object.current_period_end * 1000 : undefined,
+        status: object.status, cancelAtEnd: object.cancel_at_period_end,
       });
     } else if (event.type === 'customer.subscription.deleted') {
       await stateCall(env, '/billing/event', { eventId: event.id, action: 'subscription_cancel', subscriptionId: object.id });

@@ -60,6 +60,10 @@ export class GenerationState extends DurableObject<Env> {
       stripe_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, plan TEXT NOT NULL,
       status TEXT NOT NULL, period_end INTEGER
     )`);
+    const subscriptionColumns = ctx.storage.sql.exec<{name: string}>('PRAGMA table_info(subscriptions)').toArray();
+    for (const column of ['period_start', 'carry_from', 'carried', 'cancel_at_end']) {
+      if (!subscriptionColumns.some(c => c.name === column)) ctx.storage.sql.exec(`ALTER TABLE subscriptions ADD COLUMN ${column} INTEGER`);
+    }
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS starter_observations (
       user_id TEXT PRIMARY KEY, browser TEXT NOT NULL, network TEXT NOT NULL, created INTEGER NOT NULL
     )`);
@@ -764,10 +768,10 @@ export class GenerationState extends DurableObject<Env> {
       if (path === '/official/claim') {
         const requestId = String(input.requestId || '');
         const output = this.read<{ image: string }>(`official-output:${requestId}`, now);
-        if (output) return { claimed: false, output };
         const row = this.ctx.storage.sql.exec<{ dispatch_state: string; dispatches: number; resolved_at: number | null; user_id: string | null }>(
           "SELECT dispatch_state, dispatches, resolved_at, user_id FROM generation_intents WHERE provider_request_id = ? AND provider = 'moss'", requestId,
         ).toArray()[0];
+        if (output && row && !row.resolved_at) return { claimed: false, output };
         if (!row || row.resolved_at || row.dispatch_state !== 'queued') return { claimed: false };
         const bucket = this.ctx.storage.sql.exec<{ bucket: string }>('SELECT bucket FROM jobs WHERE request_id = ?', requestId).toArray()[0]?.bucket;
         const free = !row.user_id || bucket === 'starter';
@@ -797,7 +801,9 @@ export class GenerationState extends DurableObject<Env> {
       if (path === '/official/output') {
         const image = String(input.image || '');
         if (new URL(image).protocol !== 'https:') throw new Error('Invalid image');
-        this.write(`official-output:${String(input.requestId)}`, { image }, now + 30 * 86400000);
+        const expires = now + (input.preview ? 3600000 : 30 * 86400000);
+        this.write(`official-output:${String(input.requestId)}`, { image }, expires);
+        if (input.preview) this.write(`preview/${String(input.requestId)}.png`, true, expires);
         return { ok: true };
       }
 
@@ -954,14 +960,27 @@ export class GenerationState extends DurableObject<Env> {
       if (path === '/job/refund') {
         const requestId = typeof input.requestId === 'string' ? input.requestId : undefined;
         const reservationId = typeof input.reservationId === 'string' ? input.reservationId : undefined;
-        const job = this.ctx.storage.sql.exec<{ reservation_id: string; user_id: string; bucket: string; resolved: number }>(
-          requestId ? 'SELECT reservation_id, user_id, bucket, resolved FROM jobs WHERE request_id = ?' : 'SELECT reservation_id, user_id, bucket, resolved FROM jobs WHERE reservation_id = ?',
+        const job = this.ctx.storage.sql.exec<{ reservation_id: string; user_id: string; bucket: string; resolved: number; created: number }>(
+          requestId ? 'SELECT reservation_id, user_id, bucket, resolved, created FROM jobs WHERE request_id = ?' : 'SELECT reservation_id, user_id, bucket, resolved, created FROM jobs WHERE reservation_id = ?',
           requestId || reservationId || '',
         ).toArray()[0];
         if (!job || job.resolved) return { refunded: false };
-        this.ctx.storage.sql.exec(`UPDATE users SET ${job.bucket}_credits = ${job.bucket}_credits + 1 WHERE id = ?`, job.user_id);
+        let restored = 1;
+        if (job.bucket === 'subscription') {
+          const cycle = this.ctx.storage.sql.exec<{stripe_id:string;period_start:number;carry_from:number|null;carried:number}>(
+            'SELECT stripe_id,period_start,carry_from,carried FROM subscriptions WHERE user_id=? AND period_end=?',
+            job.user_id, this.user(job.user_id)?.subscription_expires ?? null,
+          ).toArray()[0];
+          if (!cycle || job.created < cycle.period_start) {
+            // A late refund can only replenish unused space in the previous month's carry.
+            if (cycle?.carry_from && job.created >= cycle.carry_from && cycle.carried < 80) {
+              this.ctx.storage.sql.exec('UPDATE subscriptions SET carried=carried+1 WHERE stripe_id=?', cycle.stripe_id);
+            } else restored = 0;
+          }
+        }
+        this.ctx.storage.sql.exec(`UPDATE users SET ${job.bucket}_credits = ${job.bucket}_credits + ? WHERE id = ?`, restored, job.user_id);
         this.ctx.storage.sql.exec('UPDATE jobs SET resolved = 1 WHERE reservation_id = ?', job.reservation_id);
-        this.addLedger(job.user_id, `refund:${job.reservation_id}`, 'generation_refunded', job.bucket, 1, now);
+        this.addLedger(job.user_id, `refund:${job.reservation_id}`, 'generation_refunded', job.bucket, restored, now);
         if (requestId) this.ctx.storage.sql.exec("UPDATE generations SET status = 'failed', completed = ? WHERE request_id = ?", now, requestId);
         return { refunded: true };
       }
@@ -988,21 +1007,21 @@ export class GenerationState extends DurableObject<Env> {
         const ledger = this.ctx.storage.sql.exec<{ id: number; kind: string; bucket: string; delta: number; created: number }>(
           'SELECT id, kind, bucket, delta, created FROM ledger WHERE user_id = ? ORDER BY created DESC LIMIT 80', userId,
         ).toArray();
-        const subscription = this.ctx.storage.sql.exec<{ plan: string; status: string; period_end: number | null }>(
-          'SELECT plan, status, period_end FROM subscriptions WHERE user_id = ? ORDER BY period_end DESC LIMIT 1', userId,
+        const subscription = this.ctx.storage.sql.exec<{ plan: string; status: string; period_end: number | null; period_start: number | null; cancel_at_end: number | null }>(
+          "SELECT plan, status, period_end, period_start, cancel_at_end FROM subscriptions WHERE user_id = ? ORDER BY status IN ('canceled','refunded'), period_end DESC LIMIT 1", userId,
         ).toArray()[0] || null;
         const lastPayment = this.ctx.storage.sql.exec<{ plan: string; status: string; created: number }>(
           'SELECT plan, status, created FROM payments WHERE user_id = ? ORDER BY created DESC LIMIT 1', userId,
         ).toArray()[0] || null;
-        const cycleStart = this.ctx.storage.sql.exec<{ started: number | null }>(
-          `SELECT MAX(created) AS started FROM ledger
-           WHERE user_id = ? AND kind IN ('subscription_start', 'subscription_renew')`, userId,
-        ).one().started;
-        const usedThisCycle = cycleStart ? this.ctx.storage.sql.exec<{ used: number }>(
-          `SELECT COALESCE(SUM(-delta), 0) AS used FROM ledger
-           WHERE user_id = ? AND kind = 'generation_reserved' AND bucket = 'subscription' AND created >= ?`, userId, cycleStart,
-        ).one().used : 0;
-        return { account: this.account(user), generations, ledger, billing: { subscription, lastPayment, usage: { usedThisCycle, cycleStart } } };
+        const cycleStart = subscription?.period_start ?? null;
+        const usage = this.ctx.storage.sql.exec<{ usedThisCycle: number; pending: number }>(
+          `SELECT COUNT(CASE WHEN j.resolved=1 THEN 1 END) usedThisCycle,
+                  COUNT(CASE WHEN j.resolved=0 THEN 1 END) pending
+           FROM jobs j LEFT JOIN ledger r ON r.source_id='refund:' || j.reservation_id
+           WHERE j.user_id=? AND j.bucket='subscription' AND j.created>=? AND j.created<? AND r.id IS NULL`,
+          userId, cycleStart, subscription?.period_end ?? null,
+        ).one();
+        return { account: this.account(user), generations, ledger, billing: { subscription, lastPayment, usage: { ...usage, cycleStart } } };
       }
 
       if (path === '/account/export') {
@@ -1017,8 +1036,8 @@ export class GenerationState extends DurableObject<Env> {
         const ledger = this.ctx.storage.sql.exec<{ id: number; kind: string; bucket: string; delta: number; created: number }>(
           'SELECT id, kind, bucket, delta, created FROM ledger WHERE user_id = ? ORDER BY created DESC', userId,
         ).toArray();
-        const subscription = this.ctx.storage.sql.exec<{ plan: string; status: string; period_end: number | null }>(
-          'SELECT plan, status, period_end FROM subscriptions WHERE user_id = ? ORDER BY period_end DESC LIMIT 1', userId,
+        const subscription = this.ctx.storage.sql.exec<{ plan: string; status: string; period_end: number | null; period_start: number | null; cancel_at_end: number | null }>(
+          "SELECT plan, status, period_end, period_start, cancel_at_end FROM subscriptions WHERE user_id = ? ORDER BY status IN ('canceled','refunded'), period_end DESC LIMIT 1", userId,
         ).toArray()[0] || null;
         const payments = this.ctx.storage.sql.exec<{ plan: string; status: string; created: number }>(
           'SELECT plan, status, created FROM payments WHERE user_id = ? ORDER BY created DESC', userId,
@@ -1081,12 +1100,15 @@ export class GenerationState extends DurableObject<Env> {
       if (path === '/billing/receipt') {
         const { paymentId, sessionId, userId, plan, entry, attempt } = input;
         if (!paymentId || !sessionId || !userId) throw new Error('Missing receipt details');
-        // Replayed historical payments need no new receipt or grant.
-        if (this.ctx.storage.sql.exec('SELECT 1 FROM payments WHERE stripe_id=?', String(paymentId)).toArray().length) return { ok:true };
+        // A paid invoice can precede its Checkout receipt. Match the durable grant by invoice ID.
+        const grant = this.ctx.storage.sql.exec<{source_id:string}>(
+          'SELECT source_id FROM ledger WHERE source_id=? AND user_id=?', `invoice:${paymentId}`, String(userId),
+        ).toArray()[0];
+        if (!grant && this.ctx.storage.sql.exec('SELECT 1 FROM payments WHERE stripe_id=?', String(paymentId)).toArray().length) return { ok:true };
         this.ctx.storage.sql.exec(`INSERT OR IGNORE INTO checkout_receipts
-          (payment_id,session_id,user_id,attempt,entry,plan,paid) VALUES (?,?,?,?,?,?,?)`,
+          (payment_id,session_id,user_id,attempt,entry,plan,paid,grant_source) VALUES (?,?,?,?,?,?,?,?)`,
           String(paymentId), String(sessionId), String(userId), attempt ? String(attempt) : null,
-          String(entry || 'unknown'), String(plan), Number(input.paidAt) || now);
+          String(entry || 'unknown'), String(plan), Number(input.paidAt) || now, grant?.source_id ?? null);
         const row = this.ctx.storage.sql.exec('SELECT 1 FROM checkout_receipts WHERE session_id=? AND payment_id=? AND user_id=? AND plan=?',
           String(sessionId), String(paymentId), String(userId), String(plan)).toArray();
         if (!row.length) throw new Error('Receipt mismatch');
@@ -1101,7 +1123,7 @@ export class GenerationState extends DurableObject<Env> {
         const userId = typeof input.userId === 'string' ? input.userId : undefined;
         const subscriptionId = typeof input.subscriptionId === 'string' ? input.subscriptionId : undefined;
         const paymentId = typeof input.paymentId === 'string' ? input.paymentId : undefined;
-        const foundSub = subscriptionId ? this.ctx.storage.sql.exec<{ user_id: string; plan: string }>('SELECT user_id, plan FROM subscriptions WHERE stripe_id = ?', subscriptionId).toArray()[0] : undefined;
+        const foundSub = subscriptionId ? this.ctx.storage.sql.exec<{ user_id: string; plan: string; status: string; period_start:number|null; period_end:number|null }>('SELECT user_id, plan, status, period_start, period_end FROM subscriptions WHERE stripe_id = ?', subscriptionId).toArray()[0] : undefined;
         const foundPayment = paymentId ? this.ctx.storage.sql.exec<{ user_id: string; plan: string; status: string; subscription_id: string | null }>('SELECT user_id, plan, status, subscription_id FROM payments WHERE stripe_id = ?', paymentId).toArray()[0] : undefined;
         const isGrant = ['pack','subscription_start','subscription_renew'].includes(action);
         if (isGrant && !paymentId) throw new Error('Missing payment ID');
@@ -1126,42 +1148,49 @@ export class GenerationState extends DurableObject<Env> {
         } else if (action === 'subscription_start' || action === 'subscription_renew') {
           const plan = String(input.plan || foundSub?.plan || '');
           const amount = plan === 'monthly' ? 80 : plan === 'annual' ? 800 : 0;
-          const max = plan === 'monthly' ? 160 : 800;
-          if (!amount || !subscriptionId) throw new Error('Invalid subscription grant');
+          const start = Number(input.periodStart), end = Number(input.periodEnd);
+          if (!amount || !subscriptionId || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start <= 0 || end <= start ||
+              (foundSub && foundSub.user_id !== targetUser)) throw new Error('Invalid subscription grant');
           const current = this.user(targetUser)!;
-          const unexpiredCredits = current.subscription_expires && current.subscription_expires > now ? current.subscription_credits : 0;
-          const credits = action === 'subscription_renew' && plan === 'monthly'
-            ? Math.min(unexpiredCredits + amount, max) : amount;
+          if ((foundSub?.period_end ?? 0) >= end || (current.subscription_expires ?? 0) > end ||
+              foundSub?.status === 'canceled') {
+            this.ctx.storage.sql.exec('INSERT INTO webhook_events(id, created) VALUES (?, ?)', eventId, now);
+            return { ignored: true };
+          }
+          // Compare paid boundaries, never the webhook arrival time.
+          const continuous = action === 'subscription_renew' && plan === 'monthly' && current.plan === 'monthly'
+            && foundSub?.period_end === start && current.subscription_expires === start;
+          const carried = continuous ? Math.min(current.subscription_credits, 80) : 0;
           this.ctx.storage.sql.exec(
             'UPDATE users SET plan = ?, subscription_credits = ?, subscription_expires = ?, stripe_customer_id = COALESCE(?, stripe_customer_id), frozen = 0 WHERE id = ?',
-            plan, credits, Number(input.periodEnd) || null, input.customerId || null, targetUser,
+            plan, amount + carried, end, input.customerId || null, targetUser,
           );
           this.ctx.storage.sql.exec(
-            `INSERT INTO subscriptions(stripe_id, user_id, plan, status, period_end) VALUES (?, ?, ?, 'active', ?)
-             ON CONFLICT(stripe_id) DO UPDATE SET plan = excluded.plan, status = 'active', period_end = excluded.period_end`,
-            subscriptionId, targetUser, plan, Number(input.periodEnd) || null,
+            `INSERT INTO subscriptions(stripe_id, user_id, plan, status, period_start, period_end, carry_from, carried)
+             VALUES (?, ?, ?, 'active', ?, ?, ?, ?)
+             ON CONFLICT(stripe_id) DO UPDATE SET plan=excluded.plan, status='active', period_start=excluded.period_start,
+               period_end=excluded.period_end, carry_from=excluded.carry_from, carried=excluded.carried`,
+            subscriptionId, targetUser, plan, start, end, continuous ? foundSub.period_start : null, carried,
           );
           if (paymentId) this.ctx.storage.sql.exec(
             `INSERT INTO payments(stripe_id, user_id, plan, subscription_id, status, created) VALUES (?, ?, ?, ?, 'paid', ?)
              ON CONFLICT(stripe_id) DO UPDATE SET subscription_id = excluded.subscription_id, status = 'paid'`,
             paymentId, targetUser, plan, subscriptionId, now,
           );
-          this.addLedger(targetUser, `stripe:${eventId}`, action, 'subscription', amount, now);
+          this.addLedger(targetUser, `invoice:${paymentId}`, action, 'subscription', amount, now);
         } else if (action === 'subscription_sync') {
           const plan = String(input.plan || foundSub?.plan || '');
           if ((plan !== 'monthly' && plan !== 'annual') || !subscriptionId) throw new Error('Invalid subscription');
           this.ctx.storage.sql.exec(
-            `INSERT INTO subscriptions(stripe_id, user_id, plan, status, period_end) VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(stripe_id) DO UPDATE SET plan = excluded.plan, status = excluded.status, period_end = excluded.period_end`,
-            subscriptionId, targetUser, plan, String(input.status || 'active'), Number(input.periodEnd) || null,
+            `INSERT INTO subscriptions(stripe_id,user_id,plan,status,cancel_at_end) VALUES (?,?,?,?,?)
+             ON CONFLICT(stripe_id) DO UPDATE SET status=excluded.status, cancel_at_end=excluded.cancel_at_end
+             WHERE subscriptions.status NOT IN ('canceled','refunded')`,
+            subscriptionId, targetUser, plan, String(input.status || 'active'), input.cancelAtEnd ? 1 : 0,
           );
-          this.ctx.storage.sql.exec(
-            'UPDATE users SET subscription_expires = COALESCE(?, subscription_expires), stripe_customer_id = COALESCE(?, stripe_customer_id) WHERE id = ?',
-            Number(input.periodEnd) || null, input.customerId || null, targetUser,
-          );
+          this.ctx.storage.sql.exec('UPDATE users SET stripe_customer_id=COALESCE(?, stripe_customer_id) WHERE id=?', input.customerId || null, targetUser);
         } else if (action === 'subscription_cancel') {
           if (subscriptionId) this.ctx.storage.sql.exec(`UPDATE subscriptions SET status = 'canceled' WHERE stripe_id = ?`, subscriptionId);
-          this.ctx.storage.sql.exec(`UPDATE users SET plan = 'free', subscription_credits = 0, subscription_expires = NULL WHERE id = ?`, targetUser);
+          this.ctx.storage.sql.exec(`UPDATE users SET plan = 'free', subscription_credits = 0, subscription_expires = NULL WHERE id = ? AND subscription_expires = ?`, targetUser, foundSub?.period_end ?? null);
         } else if (action === 'refund_purchase') {
           if (!foundPayment) throw new Error('Unknown payment');
           if (foundPayment.plan === 'pack') {
@@ -1180,7 +1209,7 @@ export class GenerationState extends DurableObject<Env> {
           this.ctx.storage.sql.exec('UPDATE users SET frozen = 1 WHERE id = ?', targetUser);
         } else throw new Error('Unknown billing action');
         if (isGrant) this.ctx.storage.sql.exec(
-          'UPDATE checkout_receipts SET grant_source=? WHERE payment_id=? AND user_id=?', `stripe:${eventId}`, paymentId!, targetUser);
+          'UPDATE checkout_receipts SET grant_source=? WHERE payment_id=? AND user_id=?', action === 'pack' ? `stripe:${eventId}` : `invoice:${paymentId}`, paymentId!, targetUser);
         this.ctx.storage.sql.exec('INSERT INTO webhook_events(id, created) VALUES (?, ?)', eventId, now);
         return { ok: true, account: this.account(this.user(targetUser)!) };
       }
@@ -1220,7 +1249,16 @@ export class GenerationState extends DurableObject<Env> {
     const now = this.now();
     this.ctx.storage.sql.exec('DELETE FROM starter_observations WHERE created <= ?', now - 48 * 3600000);
     this.ctx.storage.sql.exec('DELETE FROM checkout_receipts WHERE paid <= ?', now - 90 * 86400000);
-    this.ctx.storage.sql.exec('DELETE FROM entries WHERE expires <= ?', now);
+    const expired = this.ctx.storage.sql.exec<{key: string}>(
+      "SELECT key FROM entries WHERE key GLOB 'preview/moss-*.png' AND expires <= ? LIMIT 500", now,
+    ).toArray();
+    if (expired.length && this.env.GENERATIONS) {
+      try {
+        await this.env.GENERATIONS.delete(expired.map(row => row.key));
+        for (const {key} of expired) this.ctx.storage.sql.exec('DELETE FROM entries WHERE key = ?', key);
+      } catch { console.warn('preview_cleanup_pending'); }
+    }
+    this.ctx.storage.sql.exec("DELETE FROM entries WHERE expires <= ? AND key NOT GLOB 'preview/moss-*.png'", now);
     this.ctx.storage.sql.exec('DELETE FROM sessions WHERE expires <= ?', now);
     this.ctx.storage.sql.exec('DELETE FROM auth_codes WHERE expires <= ?', now);
     this.ctx.storage.sql.exec('DELETE FROM analytics_events WHERE day < ?', new Date(now - 90 * 86400000).toISOString().slice(0, 10));

@@ -106,8 +106,18 @@ test('PrintableMenu arrival → generation outcome → signed paid Stripe webhoo
     for (const [plan,credits] of [['monthly',80],['annual',800]] as const) {
       const attempt=crypto.randomUUID();
       const session={id:'cs_'+plan,invoice:'in_'+plan,subscription:'sub_'+plan,metadata:{plan,user_id:userId,checkout_attempt:attempt},payment_status:'paid'};
+      const end=eventTime+(plan==='monthly'?28:365)*86400;
+      const invoice={id:'evt_paid_'+plan,type:'invoice.paid',data:{object:{
+        id:session.invoice,billing_reason:'subscription_create',
+        parent:{subscription_details:{subscription:session.subscription,metadata:session.metadata}},
+        lines:{data:[{proration:true},{pricing:{price_details:{price:'price_'+plan}},period:{start:eventTime,end}}]},
+      }}};
+      if(plan==='annual') assert.equal((await webhook(invoice)).status,200);
       for (const id of ['one','two']) assert.equal((await webhook({id:'evt_'+plan+id,created:eventTime,type:'checkout.session.async_payment_succeeded',data:{object:session}})).status,200);
+      if(plan==='monthly') assert.equal((await state('/account/dashboard',{userId})).account.subscriptionCredits,0);
+      assert.equal((await webhook(invoice)).status,200);
       const account=(await state('/session',{sessionHash:sign(token,'session'),includeBalanceStatus:true,attempt})).account;
+      assert.equal(account.subscriptionExpires,end*1000);
       assert.equal(account.subscriptionCredits,credits);
       assert.equal(account.checkoutGranted,true);
     }

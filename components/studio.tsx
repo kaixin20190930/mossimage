@@ -82,11 +82,14 @@ export function Studio() {
   const [error, setError] = useState('');
   const [issue, setIssue] = useState<GenerationIssue>();
   const [output, setOutput] = useState<{ image: string; intentId: string }>();
+  const [delivery, setDelivery] = useState<'loading' | 'failed' | 'ready'>('ready');
+  const [reload, setReload] = useState(0);
   const image = output?.image || '';
   const reportedImage = useRef<string | undefined>(undefined);
   const [resultSeed, setResultSeed] = useState<number>();
   const [remaining, setRemaining] = useState<number | null>(null);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const waitingForPreview = signedIn === false && !!image && delivery !== 'ready';
   const [previewExhausted, setPreviewExhausted] = useState(false);
   const [previewComplete, setPreviewComplete] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -101,7 +104,7 @@ export function Studio() {
   const empty = signedIn && remaining === 0;
   const canOffer = !accountError && !frozen && enabled && !busy && !pending && paymentsEnabled && !confirming && model === 'sft';
   const offer = canOffer && empty && !reserved;
-  const guestOffer = canOffer && signedIn === false && previewExhausted;
+  const guestOffer = canOffer && !waitingForPreview && signedIn === false && previewExhausted;
   const signature = JSON.stringify([mode, mode === 'text' ? prompt : layout, seed, size, steps, guidanceScale]);
   const generationSource = useRef<'default' | 'example' | 'quick_start' | 'shared' | 'manual'>('default');
   const pendingGeneration = useRef<PendingGeneration | undefined>(undefined);
@@ -282,14 +285,16 @@ export function Studio() {
     lastResult.current = lastSubmission.current;
     savePending();
     setIssue(undefined);
+    setDelivery(preview ? 'loading' : 'ready');
     setOutput({ image: result.image || '', intentId });
     setResultSeed(result.seed);
-    setStatus('Your image is ready.');
+    setStatus(preview ? 'Loading your preview…' : 'Your image is ready.');
     if (preview) { markPreviewUsed(true); setPreviewComplete(true); }
     window.dispatchEvent(new Event('moss-account-change'));
   }
 
   function reportImage(event: 'image_loaded' | 'image_load_failed') {
+    if (output && signedIn === false) setDelivery(event === 'image_loaded' ? 'ready' : 'failed');
     if (!output || reportedImage.current === output.intentId) return;
     reportedImage.current = output.intentId;
     track(event, { intentId: output.intentId });
@@ -424,7 +429,7 @@ export function Studio() {
 
       if (generationError.code === 'preview_limit') {
         markPreviewUsed(true);
-        setPreviewComplete(true);
+        setPreviewComplete(false);
       } else if (generationError.code === 'credits_exhausted' || generationError.code === 'starter_limit') {
         setRemaining(null);
         window.dispatchEvent(new Event('moss-account-change'));
@@ -508,8 +513,9 @@ export function Studio() {
     track('download_click');
     setDownloading(true);
     try {
+      setError('');
       const response = await fetch(image);
-      if (!response.ok) throw new Error();
+      if (!response.ok || (image.startsWith('/api/generate/preview/') && !response.headers.get('content-type')?.startsWith('image/png'))) throw new Error();
       const url = URL.createObjectURL(await response.blob());
       track('download_fetched');
       const anchor = document.createElement('a');
@@ -594,22 +600,26 @@ export function Studio() {
             <button type="button" className="generate" onClick={() => selectPlan('pack','empty')}>Get 30 credits · $9.99 once</button>
             <Link href="/pricing/" onClick={() => track('upgrade_pricing_click',{entry:'empty'})}>View plans</Link>
           </div> : <p role="status">{reserved ? 'A previous generation is under review.' : confirming ? 'Waiting for payment confirmation. Please do not pay twice.' : 'Purchases are paused.'} <Link href="/account/">Check account</Link></p>
+          : waitingForPreview ? <button type="button" className="generate" disabled={delivery === 'loading'} onClick={() => {
+              setError(''); setDelivery('loading'); setReload(n => n + 1);
+            }}>{delivery === 'loading' ? 'Loading preview…' : 'Reload original image'}</button>
           : previewExhausted && signedIn === false ? <div className="preview-signup-cta"><strong>Ready for more?</strong><span>Sign in by email for 3 starter images. No credit card required.</span><div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button><Link href="/pricing/">See pricing</Link></div></div> : <button type="button" className="generate" disabled={signedIn === null || (signedIn && remaining === null) || model === 'base' || busy || enabled !== true || (mode === 'text' ? prompt : layout).trim().length < 3} onClick={() => void generate()}>{busy ? <LoaderCircle className="spin" size={18}/> : <Sparkles size={18}/>} {model === 'base' ? 'Base requires local setup' : busy ? 'Creating your image…' : (mode === 'text' ? prompt : layout).trim().length < 3 ? 'Enter a prompt to generate' : signedIn === false && (mode === 'layout' || size !== 'square') ? 'Sign in to generate' : signedIn === false && prompt === examples[0]?.prompt ? 'Generate bilingual menu preview' : signedIn === false ? 'Generate free preview' : 'Generate image'}</button>}
-        <div className="quota" role="status">{accountError ? 'Balance unavailable.' : model === 'base' ? 'Base is not sent to the hosted SFT endpoint.' : enabled === null ? 'Checking studio availability…' : enabled ? (signedIn === false ? (previewExhausted ? 'Free preview used · Sign in for 3 starter images' : '1 free 1024 × 1024 text preview · No sign-in required') : remaining === null ? 'Checking your image credits…' : remaining === 1 ? '1 credit left' : `${remaining} credits available`) : 'New generations are temporarily paused while the official provider connection is verified. Existing images remain available in your account.'}</div>
+        <div className="quota" role="status">{accountError ? 'Balance unavailable.' : model === 'base' ? 'Base is not sent to the hosted SFT endpoint.' : enabled === null ? 'Checking studio availability…' : enabled ? (signedIn === false ? (waitingForPreview ? 'Reloading the original does not use another preview.' : previewExhausted ? 'Free preview used · Sign in for 3 starter images' : '1 free 1024 × 1024 text preview · No sign-in required') : remaining === null ? 'Checking your image credits…' : remaining === 1 ? '1 credit left' : `${remaining} credits available`) : 'New generations are temporarily paused while the official provider connection is verified. Existing images remain available in your account.'}</div>
         {error && <p role="alert" className="error">{error}</p>}
       </div>
       <div className="preview-panel">
         <div className="preview-top"><span><span className={`status-dot ${busy ? 'pulsing' : ''}`}/>{busy ? 'CREATING' : 'YOUR CANVAS'}</span><span>{signedIn === false ? '1024 × 1024 PREVIEW' : `${sizes[size].width} × ${sizes[size].height}`}</span></div>
         <div className="canvas" aria-live="polite">
-          {image ? <img key={output?.intentId} src={image} alt="Your MOSS-Image generation"
+          {image ? <img key={output?.intentId + '-' + reload} src={image} alt="Your MOSS-Image generation"
             onLoad={() => reportImage('image_loaded')} onError={() => reportImage('image_load_failed')}/> : <div className="empty-canvas example-canvas"><Image className="empty-preview-image" src={examples[0].src} alt="Example MOSS-Image output" fill sizes="(max-width: 760px) 100vw, 50vw" priority/><div className="empty-example-card"><span className="canvas-note">{menuPoster ? 'EXAMPLE OUTPUT · YOUR POSTER WILL APPEAR HERE' : 'REAL EXAMPLE OUTPUT'}</span><h2>{menuPoster ? <>Your specials,<br/><em>ready to share.</em></> : <>Start with a prompt<br/><em>that already works.</em></>}</h2><p>{menuPoster ? 'Your PrintableMenu dishes are loaded. Review the prompt and choose Generate to create your poster.' : prompt === examples[0].prompt ? 'This bilingual menu prompt is already filled in below. Edit it or generate the preview.' : 'Load this bilingual menu example, then make it your own.'}</p>{!menuPoster && <button type="button" onClick={() => applyExample(examples[0].id)}>{prompt === examples[0].prompt ? 'Loaded in prompt' : 'Use this example'}</button>}</div></div>}
           {busy && <div className="loading-overlay"><LoaderCircle className="spin"/><p>{status}</p></div>}
         </div>
+        {waitingForPreview && delivery === 'failed' && <p role="alert">Your preview could not load. Reload it on the same network within one hour of generation.</p>}
         {image && signedIn && remaining !== null && <div className="quota">{remaining} {remaining === 1 ? 'credit' : 'credits'} available{offer && <> · <a href="#studio-action">Get more credits</a></>}</div>}
         <div className="preview-bottom"><span>{image ? `Seed ${resultSeed ?? 'random'}` : 'Use the example or write your own prompt.'}</span>{image ? <div className="result-actions"><a href={image} target="_blank" rel="noreferrer">Open image</a><button onClick={download} disabled={downloading}><ArrowDownToLine size={15}/> Download</button><button onClick={() => void copyCurrentPrompt()}>Copy prompt</button></div> : <span className="preview-mark">✳</span>}</div>
         {image && menuPoster && <p className="concept-note">Check all dishes and prices before sharing. <a href={menuReturnHref}>Edit your menu or make a printable PDF in PrintableMenu →</a></p>}
-        {image && <div className="result-next"><span>What&apos;s next?</span><div><button type="button" onClick={tryAnotherPrompt}><RotateCcw size={15}/><strong>Make another version</strong><small>Return to your wording and refine it.</small></button><Link href="/json-layout/"><span className="code-icon">{'{ }'}</span><strong>Build a JSON layout</strong><small>Guide text and objects into regions.</small></Link><Link href="/account/#images"><span>▧</span><strong>Browse your images</strong><small>Return to saved work and prompts.</small></Link></div></div>}
-        {previewComplete && signedIn === false && <div className="preview-complete" role="status"><div><strong>Free preview complete.</strong><span>New accounts get 3 starter images and private generation history.</span></div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button></div>}
+        {image && !waitingForPreview && <div className="result-next"><span>What&apos;s next?</span><div><button type="button" onClick={tryAnotherPrompt}><RotateCcw size={15}/><strong>Make another version</strong><small>Return to your wording and refine it.</small></button><Link href="/json-layout/"><span className="code-icon">{'{ }'}</span><strong>Build a JSON layout</strong><small>Guide text and objects into regions.</small></Link><Link href="/account/#images"><span>▧</span><strong>Browse your images</strong><small>Return to saved work and prompts.</small></Link></div></div>}
+        {previewComplete && !waitingForPreview && signedIn === false && <div className="preview-complete" role="status"><div><strong>Free preview complete.</strong><span>Download your preview within one hour. New accounts get 3 starter images and private generation history.</span></div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button></div>}
         {safetyBlocked ? <div className="generation-notice refunded" role="alert">
           <strong>This request was blocked by the safety checker.</strong>
           <p>{signedIn === false ? 'This preview did not count toward your daily limit.' : 'Your image credit has been restored.'} Please revise your prompt before generating again.</p>

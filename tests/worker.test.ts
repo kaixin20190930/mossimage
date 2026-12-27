@@ -1,3 +1,4 @@
+import { identity } from '../lib/server';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
@@ -11,7 +12,13 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
   await build({ entryPoints: ['tests/worker-fixture.ts'], outfile: join(temp,'worker.mjs'), bundle: true, format: 'esm', platform: 'node', target: 'es2022', external: ['cloudflare:workers','node:*'] });
   let allowProvider = false;
   let providerCalls = 0;
+  let previewReads = 0;
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   const outboundService = async (request: MFRequest) => {
+    if (request.url === 'https://img.mosi.cn/test.png' && !request.headers.has('referer')) {
+      previewReads++;
+      return new MFResponse(png, {headers:{'content-type':'image/png'}});
+    }
     if (!allowProvider) throw new Error('External network blocked in tests');
     providerCalls++;
     const url = new URL(request.url);
@@ -30,6 +37,7 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
   const options = convertV4MiniflareOptions({
     modules: true, script: await readFile(join(temp,'worker.mjs'), 'utf8'), compatibilityDate: '2026-10-21', compatibilityFlags: ['nodejs_compat'],
     durableObjects: { GENERATION_STATE: { className: 'TestState', useSQLite: true } },
+    r2Buckets: ['GENERATIONS'],
     durableObjectsPersist: join(temp,'state'), outboundService,
     bindings: { APP_SECRET: 'test-secret-32-characters-long-123456789', FAL_KEY: 'fake-key-for-mocked-test', APP_ORIGIN: 'https://mossimage.run', GENERATION_ENABLED: 'true', ACCEPT_NEW_GENERATIONS: 'true', GENERATION_PROVIDER: 'fal', DAILY_PIXEL_LIMIT: '3000000', AUTH_ENABLED: 'true' },
   });
@@ -249,17 +257,33 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
       assert.deepEqual(await call('/billing/event',pack),{duplicate:true});
       assert.equal((await call('/billing/event',{eventId:'evt_refund',action:'refund_purchase',paymentId:'pi_pack'})).account.packCredits,0);
 
-      const periodEnd=Date.now()+86400000;
-      assert.equal((await call('/billing/event',{eventId:'evt_monthly',action:'subscription_start',userId,plan:'monthly',subscriptionId:'sub_test',paymentId:'in_start',periodEnd})).account.subscriptionCredits,80);
-      assert.equal((await call('/billing/event',{eventId:'evt_renew_1',action:'subscription_renew',subscriptionId:'sub_test',paymentId:'in_renew_1',periodEnd})).account.subscriptionCredits,160);
-      assert.equal((await call('/billing/event',{eventId:'evt_renew_2',action:'subscription_renew',subscriptionId:'sub_test',paymentId:'in_renew_2',periodEnd})).account.subscriptionCredits,160);
-      await call('/test-clock',Date.now()+31000);
-      assert.deepEqual(await call('/billing/event',{eventId:'evt_duplicate_invoice',action:'subscription_renew',subscriptionId:'sub_test',paymentId:'in_renew_2',periodEnd}),{duplicate:true});
+      const day=86400000, start=Date.now(), periodEnd=start+28*day;
+      const sub={subscriptionId:'sub_test',userId,plan:'monthly'};
+      assert.equal((await call('/billing/event',{...sub,eventId:'evt_monthly',action:'subscription_start',paymentId:'in_start',periodStart:start,periodEnd})).account.subscriptionCredits,80);
+      await call('/test-clock',periodEnd+60000);
+      const sync=await call('/billing/event',{...sub,eventId:'evt_sync',action:'subscription_sync',periodEnd:periodEnd+31*day});
+      assert.equal(sync.account.subscriptionCredits,0);
+      const renew={...sub,action:'subscription_renew',paymentId:'in_renew_1',periodStart:periodEnd,periodEnd:periodEnd+31*day};
+      assert.equal((await call('/billing/event',{...renew,eventId:'evt_renew_1'})).account.subscriptionCredits,160);
+      assert.deepEqual(await call('/billing/event',{...renew,eventId:'evt_duplicate_invoice'}),{duplicate:true});
+      assert.deepEqual(await call('/billing/event',{...renew,eventId:'evt_same_period',paymentId:'in_same'}),{ignored:true});
       const subscriptionReservation='0'.repeat(32);
       const usedSubscription=await call('/reserve',{owner,userId,reservationId:subscriptionReservation,pixels:262144});
       assert.equal(usedSubscription.account.subscriptionCredits,159);
       assert.equal(usedSubscription.account.starterCredits,3);
       assert.equal(usedSubscription.account.packCredits,0);
+      const usage=async()=> (await call('/account/dashboard',{userId})).billing.usage;
+      assert.deepEqual(await usage(),{usedThisCycle:0,pending:1,cycleStart:periodEnd});
+      await call('/job/refund',{reservationId:subscriptionReservation});
+      assert.deepEqual(await usage(),{usedThisCycle:0,pending:0,cycleStart:periodEnd});
+      await call('/test-clock',periodEnd+120000);
+      const paidJob={reservationId:'a'.repeat(32),requestId:'paid-image'};
+      await call('/reserve',{owner,userId,...paidJob,pixels:262144});
+      await call('/job/link',{...paidJob,prompt:'Product image',mode:'text',size:'square'});
+      await call('/job/complete',paidJob);
+      assert.equal((await usage()).usedThisCycle,1);
+      await call('/test-clock',renew.periodEnd+day);
+      assert.equal((await call('/billing/event',{...renew,eventId:'evt_gap',paymentId:'in_gap',periodStart:renew.periodEnd+day,periodEnd:renew.periodEnd+31*day})).account.subscriptionCredits,80);
     });
     await t.test('generation history is private, listable and deletable by its account owner',async()=>{
       const call=ledger('generation-history');
@@ -399,6 +423,28 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
     });
     assert.equal(providerCalls, 3);
     allowProvider = false;
+    await t.test('anonymous preview serves the same private PNG for display and download',async()=>{
+      const call=ledger('generation-ledger-v1');
+      const headers={'cf-connecting-ip':'203.0.113.11',referer:'https://mossimage.run/'};
+      const guest=identity(new Request('https://mossimage.run/',{headers}),{APP_SECRET:'test-secret-32-characters-long-123456789'});
+      const job={owner:guest,reservationId:'e'.repeat(32),intentId:crypto.randomUUID(),requestId:'moss-'+crypto.randomUUID(),preview:true,provider:'moss',pixels:262144};
+      assert.equal((await call('/reserve',job)).allowed,true);
+      await call('/submission/link',job);
+      await call('/official/output',{...job,image:'https://img.mosi.cn/test.png'});
+      const worker=await mf.getWorker();
+      await worker.queue('mock',[{id:'preview',timestamp:new Date(),attempts:1,body:job}]);
+      const {cached}=await call('/poll',job);
+      assert.equal(cached.status,'COMPLETED');
+      assert.match(cached.image,/^\/api\/generate\/preview\//);
+      const url='https://mossimage.run'+cached.image;
+      assert.equal((await mf.dispatchFetch(url,{headers:{'cf-connecting-ip':'203.0.113.12'}})).status,403);
+      for(let i=0;i<2;i++) {
+        const response=await mf.dispatchFetch(url,{headers});
+        assert.equal(response.status,200);
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()),png);
+      }
+      assert.equal(previewReads,1);
+    });
     await t.test('state survives runtime restart',async()=>{
       const call=ledger('persistence');const result={status:'COMPLETED',seed:123};await call('/result',{requestId:'saved',result});
       await mf.dispose();mf=new Miniflare(options);

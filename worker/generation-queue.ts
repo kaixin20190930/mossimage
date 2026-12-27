@@ -1,5 +1,6 @@
 import type { Env, GenerationQueueMessage } from './env';
 import { generateMossImage, MossApiError } from './moss-submit';
+import { savePreview } from './preview';
 import { stateCall } from './state';
 
 async function restoreCredit(env: Env, job: GenerationQueueMessage) {
@@ -16,6 +17,7 @@ async function complete(env: Env, job: GenerationQueueMessage, image: string) {
     await stateCall(env, '/generation/complete', { requestId: job.requestId, imageKey: key, seed: job.seed });
     resultImage = `/api/account/generations/image/?id=${encodeURIComponent(job.requestId)}`;
   } else {
+    if (!job.userId) resultImage = await savePreview(env, job, image);
     await stateCall(env, '/generation/complete', { requestId: job.requestId, seed: job.seed });
   }
   await stateCall(env, '/job/complete', { requestId: job.requestId });
@@ -45,7 +47,7 @@ export async function consumeGenerationBatch(batch: MessageBatch<GenerationQueue
         promptEnhance: false,
       });
       image = result.image;
-      await stateCall(env, '/official/output', { requestId: job.requestId, image });
+      await stateCall(env, '/official/output', { requestId: job.requestId, image, preview: !job.userId });
       await complete(env, job, image);
       message.ack();
     } catch (error) {
@@ -54,7 +56,7 @@ export async function consumeGenerationBatch(batch: MessageBatch<GenerationQueue
         message.retry({ delaySeconds: 60 * message.attempts });
         continue;
       }
-      if (image || !(error instanceof MossApiError) || error.uncertain) {
+      if (!(error instanceof MossApiError) || error.uncertain || (image && error.code !== 'preview_unavailable')) {
         await stateCall(env, '/intent/uncertain', { requestId: job.requestId, reason: 'official_api_uncertain' }).catch(() => undefined);
         await stateCall(env, '/result', { requestId: job.requestId, result: { status: 'IN_PROGRESS', code: 'generation_status_uncertain', creditRestored: false, error: 'The official API may still be processing this image. Support must reconcile it before another charge is attempted.' } }).catch(() => undefined);
         message.ack();
