@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import type { Env } from './env';
 import { sessionAccount } from './account';
+import { previewSession } from './preview-access';
 import { identity, signValue } from '../lib/server';
 import { stateCall } from './state';
 
 const events = [
+  'preview_recovered', 'preview_recovery_failed',
   'studio_view',
   'generate_submit', 'generate_success', 'generate_fail',
   'image_loaded', 'image_load_failed',
@@ -65,7 +67,7 @@ export async function recordAnalytics(request: Request, env: Env) {
   await stateCall(env, '/analytics/record', {
     event: input.event,
     visitorHash: signValue(input.visitorId, 'analytics-visitor', env),
-    ...(imageEvent ? { owner: identity(request, env), userId: account?.id } : {}),
+    ...(imageEvent ? { owner: identity(request, env), previewOwner: previewSession(request, env)?.id, userId: account?.id } : {}),
     properties: input.properties || {},
   });
   return new Response(null, { status: 204 });

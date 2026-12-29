@@ -1,4 +1,5 @@
-import { identity, signJob, verifyJob } from '../lib/server';
+import { verifyAccess } from './preview-access';
+import { signJob } from '../lib/server';
 import type { Env, GenerationQueueMessage } from './env';
 import { MossApiError } from './moss-submit';
 
@@ -27,8 +28,7 @@ export async function previewImage(request: Request, env: Env) {
   const headers = { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
   let id: string;
   try {
-    const token = new URL(request.url).searchParams.get('token') || '';
-    id = verifyJob(token, 'preview:' + identity(request, env), env);
+    id = verifyAccess(request, env, undefined, true);
     if (!/^moss-[0-9a-f-]{36}$/.test(id)) throw new Error();
   } catch { return new Response(null, { status: 403, headers }); }
   const object = await env.GENERATIONS?.get(`preview/${id}.png`);

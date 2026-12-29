@@ -1,6 +1,8 @@
 'use client';
 
 export type FunnelEvent =
+  | 'preview_recovered'
+  | 'preview_recovery_failed'
   | 'studio_view'
   | 'generate_submit'
   | 'generate_success'

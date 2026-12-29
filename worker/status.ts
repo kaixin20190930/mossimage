@@ -2,19 +2,18 @@ import type { Env } from './env';
 import { stateCall } from './state';
 const NextResponse = Response;
 import { createFalClient } from '@fal-ai/client';
-import { appConfigured, identity, verifyJob } from '../lib/server';
+import { verifyAccess } from './preview-access';
+import { appConfigured } from '../lib/server';
 import { sessionAccount } from './account';
 export async function status(request: Request, env: Env) {
   const reply = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
   // Existing jobs remain checkable while new submissions are paused.
   if (!appConfigured(env)) return reply({ error: 'Generation status is unavailable.' }, 503);
   let requestId: string;
-  let owner: string;
   let account: Awaited<ReturnType<typeof sessionAccount>> = null;
   try {
     account = env.AUTH_ENABLED === 'true' ? await sessionAccount(request, env) : null;
-    owner = account?.id || identity(request, env);
-    requestId = verifyJob(new URL(request.url).searchParams.get('token') || '', owner, env);
+    requestId = verifyAccess(request, env, account?.id);
   } catch { return reply({ code: 'invalid_job', error: 'This job is invalid, expired, or belongs to another account.' }, 403); }
   try {
     const poll = await stateCall<{ cached?: unknown; acquired?: boolean }>(env, '/poll', { requestId });
@@ -61,7 +60,7 @@ export async function status(request: Request, env: Env) {
       try {
         const source = await fetch(image);
         if (!source.ok || !source.body) throw new Error('Image download failed');
-        const key = `${owner}/${encodeURIComponent(requestId)}.png`;
+        const key = `${account.id}/${encodeURIComponent(requestId)}.png`;
         await env.GENERATIONS.put(key, source.body, {
           httpMetadata: { contentType: source.headers.get('content-type') || 'image/png' },
         });

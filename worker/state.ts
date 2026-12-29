@@ -16,7 +16,7 @@ export type Account = {
 };
 
 type UserRow = {
-  id: string; email: string; frozen: number; plan: Account['plan'];
+  id: string; email: string; created: number; frozen: number; plan: Account['plan'];
   starter_credits: number; subscription_credits: number; pack_credits: number;
   subscription_expires: number | null; stripe_customer_id: string | null;
 };
@@ -102,6 +102,7 @@ export class GenerationState extends DurableObject<Env> {
     const addIntentColumn = (name: string, definition: string) => {
       if (!intentColumns.has(name)) ctx.storage.sql.exec(`ALTER TABLE generation_intents ADD COLUMN ${name} ${definition}`);
     };
+    addIntentColumn('preview_owner', 'TEXT');
     addIntentColumn('dispatches', 'INTEGER NOT NULL DEFAULT 0');
     addIntentColumn('result_served_at', 'INTEGER');
     addIntentColumn('image_event', 'TEXT');
@@ -231,6 +232,25 @@ export class GenerationState extends DurableObject<Env> {
       new Date(now).toISOString().slice(0,10), matches >= 2 ? 1 : 0);
   }
 
+  private needsStarterCheck(user: UserRow, now: number) {
+    if (user.plan !== 'free' || user.pack_credits || user.stripe_customer_id || user.created < now - 86400000) return false;
+    const sql = this.ctx.storage.sql;
+    if (sql.exec('SELECT 1 FROM payments WHERE user_id=? LIMIT 1', user.id).toArray().length) return false;
+    const domain = user.email.split('@').pop()!;
+    if (/^(gmail|googlemail|outlook|hotmail|live|yahoo|icloud|qq|163|126|protonmail|aol)\.com$|^proton\.me$/.test(domain)) return false;
+    // A shared company domain or office IP alone is never a challenge signal.
+    const peers = sql.exec(
+      `SELECT u.id FROM users u
+       JOIN generation_intents i ON i.user_id=u.id
+       JOIN jobs j ON j.reservation_id=i.reservation_id
+       WHERE u.created>=? AND u.id<>? AND substr(u.email,instr(u.email,'@')+1)=?
+         AND j.bucket='starter' AND i.outcome='completed' AND i.write_ahead_at>=u.created
+       GROUP BY u.id HAVING COUNT(*)>=3 AND COUNT(DISTINCT i.owner_hash)>=2 LIMIT 2`,
+      now - 2 * 3600000, user.id, domain,
+    ).toArray();
+    return peers.length === 2;
+  }
+
   async fetch(request: Request): Promise<Response> {
     if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
     const input = await request.json() as Record<string, unknown>;
@@ -267,7 +287,7 @@ export class GenerationState extends DurableObject<Env> {
       if (path === '/analytics/record') {
         const allowed = new Set([
           'generate_submit','generate_success','generate_fail','verify_email_sent','verify_success',
-          'image_loaded','image_load_failed',
+          'image_loaded','image_load_failed','preview_recovered','preview_recovery_failed',
           'pricing_view','plan_click','checkout_open',
           'purchase_login', 'purchase_restored', 'checkout_failed', 'checkout_cancel', 'checkout_return', 'download_click', 'download_fetched', 'download_started', 'download_failed', 'version_submit', 'studio_visible', 'prompt_try',
           'upgrade_impression','upgrade_pack_click','upgrade_pricing_click',
@@ -286,8 +306,9 @@ export class GenerationState extends DurableObject<Env> {
           const update = this.ctx.storage.sql.exec(
             `UPDATE generation_intents SET image_event = ?
              WHERE intent_id = ? AND outcome = 'completed' AND result_served_at IS NOT NULL
-             AND image_event IS NULL AND (user_id = ? OR (user_id IS NULL AND owner_hash = ?))`,
-            event, String(properties.intentId || ''), String(input.userId || ''), String(input.owner || ''),
+             AND image_event IS NULL AND (user_id = ? OR (user_id IS NULL AND
+               (preview_owner = ? OR (preview_owner IS NULL AND owner_hash = ?))))`,
+            event, String(properties.intentId || ''), String(input.userId || ''), String(input.previewOwner || ''), String(input.owner || ''),
           );
           if (!update.rowsWritten) return { ok: true };
         }
@@ -666,11 +687,11 @@ export class GenerationState extends DurableObject<Env> {
         const day = new Date(now).toISOString().slice(0, 10);
         const dayStart = Date.parse(`${day}T00:00:00Z`);
         const midnight = Date.parse(`${day}T00:00:00Z`) + 86400000;
-        const existingIntent = this.ctx.storage.sql.exec<{ owner_hash: string; user_id: string | null; provider_request_id: string | null; outcome: string }>(
-          'SELECT owner_hash, user_id, provider_request_id, outcome FROM generation_intents WHERE intent_id = ?', intentId,
+        const existingIntent = this.ctx.storage.sql.exec<{ preview_owner: string | null; owner_hash: string; user_id: string | null; provider_request_id: string | null; outcome: string }>(
+          'SELECT preview_owner, owner_hash, user_id, provider_request_id, outcome FROM generation_intents WHERE intent_id = ?', intentId,
         ).toArray()[0];
         if (existingIntent) {
-          if (existingIntent.owner_hash !== owner || (existingIntent.user_id || undefined) !== userId) throw new Error('Invalid generation intent owner');
+          if ((existingIntent.preview_owner ? existingIntent.preview_owner !== input.previewOwner : existingIntent.owner_hash !== owner) || (existingIntent.user_id || undefined) !== userId) throw new Error('Invalid generation intent owner');
           return { allowed: false, code: 'duplicate_intent', providerRequestId: existingIntent.provider_request_id, outcome: existingIntent.outcome };
         }
         const total = this.read<number>(`pixels:${day}`, now) ?? 0;
@@ -695,6 +716,7 @@ export class GenerationState extends DurableObject<Env> {
             `INSERT INTO generation_intents(intent_id, reservation_id, owner_hash, attempt_number, pixels, write_ahead_at, measurement_version, referral_visitor)
              VALUES (?, ?, ?, ?, ?, ?, 'reliability_v1', ?)`, intentId, reservationId, owner, attempts + 1, pixels, now, referralVisitor,
           );
+          if (input.previewOwner) this.ctx.storage.sql.exec('UPDATE generation_intents SET preview_owner=? WHERE intent_id=?', String(input.previewOwner), intentId);
           if (input.workflow === 'daily_specials') this.ctx.storage.sql.exec('UPDATE generation_intents SET workflow = ? WHERE intent_id = ?', 'daily_specials', intentId);
           return { allowed: true, remaining: previewLimit - used - 1, mode: this.env.AUTH_ENABLED === 'true' ? 'preview' : 'legacy' };
         }
@@ -708,6 +730,9 @@ export class GenerationState extends DurableObject<Env> {
         else if (user.starter_credits > 0) bucket = 'starter';
         else if (user.pack_credits > 0) bucket = 'pack';
         if (!bucket) return { allowed: false, code: 'credits' };
+        if (bucket === 'starter' && this.env.TURNSTILE_SITE_KEY && !input.starterVerified && this.needsStarterCheck(user, now)) {
+          return { allowed: false, code: 'starter_check' };
+        }
         const column = `${bucket}_credits`;
         this.ctx.storage.sql.exec(`UPDATE users SET ${column} = ${column} - 1 WHERE id = ?`, userId);
         this.ctx.storage.sql.exec(
@@ -891,8 +916,10 @@ export class GenerationState extends DurableObject<Env> {
           provider_request_id: string | null; outcome: string; failure_reason: string | null;
           credit_action: string; write_ahead_at: number; attempt_number: number;
         }>(
-          `SELECT provider_request_id, outcome, failure_reason, credit_action, write_ahead_at, attempt_number
-           FROM generation_intents WHERE intent_id = ? AND (owner_hash = ? OR user_id = ?)`, intentId, owner, userId || '',
+          `SELECT provider_request_id, outcome, failure_reason, credit_action, write_ahead_at, attempt_number, preview_owner, user_id
+           FROM generation_intents WHERE intent_id = ? AND (user_id = ? OR (user_id IS NULL AND write_ahead_at > ?
+             AND (preview_owner = ? OR (preview_owner IS NULL AND owner_hash = ?))))`,
+          intentId, userId || '', now - 3600000, String(input.previewOwner || ''), owner,
         ).toArray()[0];
         return { intent: row || null };
       }

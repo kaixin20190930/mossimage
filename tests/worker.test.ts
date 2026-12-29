@@ -1,4 +1,4 @@
-import { identity } from '../lib/server';
+import { identity, signValue } from '../lib/server';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
@@ -39,7 +39,7 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
     durableObjects: { GENERATION_STATE: { className: 'TestState', useSQLite: true } },
     r2Buckets: ['GENERATIONS'],
     durableObjectsPersist: join(temp,'state'), outboundService,
-    bindings: { APP_SECRET: 'test-secret-32-characters-long-123456789', FAL_KEY: 'fake-key-for-mocked-test', APP_ORIGIN: 'https://mossimage.run', GENERATION_ENABLED: 'true', ACCEPT_NEW_GENERATIONS: 'true', GENERATION_PROVIDER: 'fal', DAILY_PIXEL_LIMIT: '3000000', AUTH_ENABLED: 'true' },
+    bindings: { TURNSTILE_SITE_KEY: 'test', APP_SECRET: 'test-secret-32-characters-long-123456789', FAL_KEY: 'fake-key-for-mocked-test', APP_ORIGIN: 'https://mossimage.run', GENERATION_ENABLED: 'true', ACCEPT_NEW_GENERATIONS: 'true', GENERATION_PROVIDER: 'fal', DAILY_PIXEL_LIMIT: '3000000', AUTH_ENABLED: 'true' },
   });
   options.resourcePersistencePath = join(temp, 'state');
   let mf = new Miniflare(options);
@@ -216,6 +216,30 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
       assert.deepEqual(summary.editingInterest,{submissions:1,emails:1,style_change:0,selective_repaint:1,text_replacement:0,composition_change:0,other_choice:0});
       assert.equal(JSON.stringify(summary).includes(visitorHash),false);
       assert.equal(JSON.stringify(summary).includes(emailCipher),false);
+    });
+    await t.test('only a cluster of depleted, multi-network starter accounts challenges the next free user before reservation',async()=>{
+      const call=ledger('starter-check');
+      let time=Date.now();
+      for(let i=1;i<=3;i++) {
+        const userId=String(i).repeat(64), email='user'+i+'@sample.test';
+        await call('/test-clock', time+=61000);
+        await call('/auth/request',{email,codeHash:second,owner});
+        const auth=await call('/auth/verify',{email,codeHash:second,userId,sessionHash:userId});
+        assert.equal(auth.account.starterCredits,3);
+        for(let j=0;j<3;j++) {
+          await call('/test-clock',time+=31000);
+          const job={intentId:crypto.randomUUID(),userId,owner:String(j+1).repeat(64),pixels:262144};
+          const res=await call('/reserve',job);
+          if(i===3) {
+            assert.equal(res.code,'starter_check');
+            assert.equal((await call('/session',{sessionHash:userId})).account.starterCredits,3);
+            assert.equal((await call('/reserve',{...job,starterVerified:true})).account.starterCredits,2);
+            break;
+          }
+          assert.equal(res.allowed,true);
+          await call('/intent/resolve',{intentId:job.intentId,outcome:'completed',creditAction:'consumed'});
+        }
+      }
     });
     await t.test('starter grants resist replay, and same-network observation never blocks grants',async()=>{
       const call=ledger('starter-observation');
@@ -444,6 +468,36 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
         assert.deepEqual(Buffer.from(await response.arrayBuffer()),png);
       }
       assert.equal(previewReads,1);
+    });
+    await t.test('the original browser can resume a private preview after changing network and signing in',async()=>{
+      const call=ledger('generation-ledger-v1');
+      const origin='https://mossimage.run', ip='203.0.113.55', secret={APP_SECRET:'test-secret-32-characters-long-123456789'};
+      const headers={'cf-connecting-ip':ip,origin,'content-type':'application/json'};
+      const response=await mf.dispatchFetch(origin+'/api/generate/',{method:'POST',headers,body:JSON.stringify({prompt:'A menu',mode:'text',size:'square'})});
+      assert.equal(response.status,202);
+      const {intentId,token}=await response.json() as {intentId:string;token:string};
+      const cookie=response.headers.get('set-cookie')!.split(';')[0];
+      const sameIP=await mf.dispatchFetch(origin+'/api/generate/intent/?id='+intentId,{headers});
+      assert.equal(sameIP.status,404);
+      const jobId=JSON.parse(Buffer.from(token.split('.')[0],'base64url').toString()).requestId;
+      const worker=await mf.getWorker();
+      await call('/official/output',{requestId:jobId,image:'https://img.mosi.cn/test.png',preview:true});
+      const owner=JSON.parse(Buffer.from(token.split('.')[0],'base64url').toString()).owner;
+      await worker.queue('mock',[{id:'resume',timestamp:new Date(),attempts:1,body:{requestId:jobId,owner,preview:true}}]);
+      const email='mobile@example.org',sessionHash=signValue('mobile','session',secret);
+      await call('/auth/request',{email,codeHash:second,owner:second});
+      await call('/auth/verify',{email,codeHash:second,userId:second,sessionHash});
+      const moved={...headers,'cf-connecting-ip':'203.0.113.56',cookie:cookie+'; moss_session=mobile'};
+      const restored=await mf.dispatchFetch(origin+'/api/generate/intent/?id='+intentId,{headers:moved});
+      assert.equal(restored.status,200);
+      const status=origin+'/api/generate/status/?token='+encodeURIComponent(token);
+      assert.equal((await mf.dispatchFetch(status,{headers})).status,403);
+      const result=await mf.dispatchFetch(status,{headers:moved});
+      const {image}=await result.json() as {image:string};
+      assert.equal((await mf.dispatchFetch(origin+image,{headers:moved})).status,200);
+      assert.equal((await mf.dispatchFetch(origin+image,{headers})).status,403);
+      const repeat=await mf.dispatchFetch(origin+'/api/generate/',{method:'POST',headers,body:JSON.stringify({prompt:'A menu',mode:'text',size:'square'})});
+      assert.equal(repeat.status,429);
     });
     await t.test('state survives runtime restart',async()=>{
       const call=ledger('persistence');const result={status:'COMPLETED',seed:123};await call('/result',{requestId:'saved',result});

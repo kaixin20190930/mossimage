@@ -101,9 +101,9 @@ test('sitemap excludes private account routes',()=>{
  }
  assert.equal(contentLastModified.gallery,'2026-10-31');
  assert.equal(contentLastModified.terms,'2026-10-31');
- assert.equal(contentLastModified.privacy,'2026-12-27');
+ assert.equal(contentLastModified.privacy,'2026-12-29');
  assert.equal(policyUpdatedLabels.terms,'October 31, 2026');
- assert.equal(policyUpdatedLabels.privacy,'December 27, 2026');
+ assert.equal(policyUpdatedLabels.privacy,'December 29, 2026');
 });
 
 test('topic pages expose contextual bidirectional internal links',()=>{

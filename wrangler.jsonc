@@ -46,6 +46,7 @@
     "FREE_DAILY_CALL_LIMIT": "20",
     "LOCAL_DEV": "false",
     "AUTH_ENABLED": "true",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAHHsCwAMDFyQvfpz",
     "AUTH_EMAIL_FROM": "login@mossimage.run",
     "ADMIN_EMAIL": "support@mossimage.run",
     "GSC_SITE_URL": "sc-domain:mossimage.run",

@@ -2,7 +2,8 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { StarterCheck } from './starter-check';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ArrowDownToLine, Check, LoaderCircle, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { layoutExample, sizes, validateLayout } from '@/lib/generation';
 import { featuredImageById, featuredImages, type FeaturedImage } from '@/lib/featured-images';
@@ -20,10 +21,12 @@ type ErrorCode =
   | 'generation_status_uncertain' | 'generation_submit_uncertain' | 'generation_poll_uncertain'
   | 'cooldown' | 'daily_budget_exhausted' | 'preview_attempt_limit'
   | 'account_frozen' | 'sign_in_required' | 'preview_limit' | 'preview_requires_account' | 'invalid_job'
-  | 'generation_unavailable' | 'generation_paused' | 'unknown';
+  | 'starter_check' | 'generation_unavailable' | 'generation_paused' | 'unknown';
 
 type GenerationBody = {
   intentId?: string;
+  sitekey?: string;
+  binding?: string;
   token?: string;
   remaining?: number;
   account?: { plan?: 'free' | 'monthly' | 'annual'; starterCredits?: number; subscriptionCredits?: number; packCredits?: number };
@@ -36,7 +39,18 @@ type GenerationBody = {
   preview?: boolean;
 };
 
-type PendingGeneration = { intentId: string; token?: string };
+type PendingGeneration = { intentId: string; token?: string; preview?: boolean; started?: number };
+const previewKey = 'moss-pending-preview';
+const previewLifetime = 3600000;
+
+function WaitTime({ started }: { started: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span aria-live="off">Usually about 30 seconds · {Math.max(0, Math.floor((now - started) / 1000))}s elapsed</span>;
+}
 const pendingGenerationKey = 'moss-pending-generation';
 const statusRetryDelays = [0, 2000, 4000, 8000];
 
@@ -70,6 +84,10 @@ export function Studio() {
   const [advanced, setAdvanced] = useState(false);
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<{ sitekey: string; binding: string; attempt: string }>();
+  const [proof, setProof] = useState('');
+  const checking = useRef(false);
+  const recovering = useRef(false);
   const [accountError, setAccountError] = useState(false);
   const [frozen, setFrozen] = useState(false);
   const [reserved, setReserved] = useState(false);
@@ -174,8 +192,11 @@ export function Studio() {
     }
     track('studio_view', { source: generationSource.current, ...(importedPoster ? { example: 'printablemenu-specials' } : {}) });
     try {
-      const saved = JSON.parse(window.sessionStorage.getItem(pendingGenerationKey) || 'null') as PendingGeneration | null;
-      if (saved?.intentId) {
+      const saved = JSON.parse(sessionStorage.getItem(pendingGenerationKey) || localStorage.getItem(previewKey) || 'null') as PendingGeneration | null;
+      if (saved?.preview && (!saved.started || Date.now() - saved.started >= previewLifetime)) {
+        sessionStorage.removeItem(pendingGenerationKey);
+        localStorage.removeItem(previewKey);
+      } else if (saved?.intentId) {
         pendingGeneration.current = saved;
         setIssue({ kind: 'uncertain', code: 'generation_status_uncertain', message: 'A generation from this tab is still being checked.' });
       }
@@ -196,7 +217,9 @@ export function Studio() {
           setGuidanceScale(3); setSteps(50); setStatus(''); setResultSeed(undefined); setAdvanced(false);
           generationSource.current = 'default';
           setMode('text'); setSeed(''); setSize('square'); setVerifiedWelcome(false);
-          setIssue(undefined); savePending(); setError(''); setMenuPoster(false);
+          setChallenge(undefined); setProof('');
+          if (!pendingGeneration.current?.preview) { setIssue(undefined); savePending(); }
+          setError(''); setMenuPoster(false);
           lastResult.current = ''; lastSubmission.current = '';
         }
         previousAccount.current = user?.id ?? null;
@@ -213,6 +236,7 @@ export function Studio() {
           try { setPreviewExhausted(localStorage.getItem('moss-preview-day') === currentUtcDay()); } catch { /* Memory only */ }
           return;
         }
+        if (user.packCredits || user.subscriptionCredits) { setChallenge(undefined); setProof(''); }
         const credits = [user.starterCredits,user.subscriptionCredits,user.packCredits];
         if (!credits.every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error();
         setRemaining(credits.reduce((a,b) => a+b,0));
@@ -247,10 +271,15 @@ export function Studio() {
   }, [verifiedWelcome]);
 
   function savePending(next?: PendingGeneration) {
+    const previous = pendingGeneration.current;
     pendingGeneration.current = next;
     try {
-      if (next) sessionStorage.setItem(pendingGenerationKey, JSON.stringify(next));
+      // A browser-bound cookie authorizes recovery. Never persist a guest token or prompt.
+      const saved = next?.preview ? { preview: true, intentId: next.intentId, started: next.started } : next;
+      if (next) sessionStorage.setItem(pendingGenerationKey, JSON.stringify(saved));
       else sessionStorage.removeItem(pendingGenerationKey);
+      if (next?.preview && next.token) localStorage.setItem(previewKey, JSON.stringify(saved));
+      else if (!next && previous?.preview && JSON.parse(localStorage.getItem(previewKey) || 'null')?.intentId === previous.intentId) localStorage.removeItem(previewKey);
     } catch { /* Keep in memory */ }
   }
 
@@ -281,6 +310,8 @@ export function Studio() {
   function finish(result: GenerationBody, preview: boolean) {
     if (!pendingGeneration.current) return;
     const { intentId } = pendingGeneration.current;
+    if (!alive.current) return;
+    if (preview && recovering.current) track('preview_recovered');
     track('generate_success', { mode, size, source: generationSource.current });
     lastResult.current = lastSubmission.current;
     savePending();
@@ -319,6 +350,66 @@ export function Studio() {
     throw new Error('Generation status could not be checked.');
   }
 
+  function waitForPoll(preview: boolean) {
+    return new Promise<void>(resolve => {
+      const wake = () => {
+        if (document.hidden) return;
+        if (preview) recovering.current = true;
+        done();
+      };
+      function done() {
+        clearTimeout(timer);
+        document.removeEventListener('visibilitychange', wake);
+        window.removeEventListener('pageshow', wake);
+        resolve();
+      }
+      const timer = setTimeout(done, 3000);
+      if (preview) {
+        document.addEventListener('visibilitychange', wake);
+        window.addEventListener('pageshow', wake);
+      }
+    });
+  }
+
+  async function pollUntilReady(token: string, preview: boolean, intentId: string) {
+    let consecutivePollErrors = 0;
+    for (let attempt = 0; attempt < 150; attempt++) {
+      if (!alive.current || pendingGeneration.current?.intentId !== intentId) return;
+      do {
+        await waitForPoll(preview);
+        if (!alive.current || pendingGeneration.current?.intentId !== intentId) return;
+        if (preview && document.hidden) recovering.current = true;
+      } while (preview && document.hidden);
+      let poll: Response;
+      try {
+        poll = await fetchGenerationStatus(token);
+      } catch {
+        consecutivePollErrors++;
+        if (consecutivePollErrors < 3) continue;
+        throw new GenerationRequestError({ code: 'generation_poll_uncertain' }, 'This generation is still being checked. Avoid submitting it again immediately so you are not charged twice.');
+      }
+      const result = await poll.json() as GenerationBody;
+      if (!alive.current || pendingGeneration.current?.intentId !== intentId) return;
+      if (!poll.ok) {
+        if (result.code === 'generation_poll_uncertain' && ++consecutivePollErrors < 3) continue;
+        throw new GenerationRequestError(result, 'Could not check your generation.');
+      }
+      consecutivePollErrors = 0;
+      if (result.status === 'COMPLETED') {
+        if (preview && document.hidden) { recovering.current = true; continue; }
+        finish(result, preview);
+        return;
+      }
+      if (result.status === 'FAILED') {
+        savePending();
+        window.dispatchEvent(new Event('moss-account-change'));
+        throw new GenerationRequestError(result, 'Generation failed.');
+      }
+      setStatus(result.status === 'IN_QUEUE' ? 'Your idea is in the queue…' : 'Bringing your idea to life…');
+    }
+    throw new GenerationRequestError({ code: 'generation_status_uncertain' }, 'This generation is still being checked. Avoid submitting it again immediately so you are not charged twice.');
+  }
+
   async function generate(retryErrorCode?: ErrorCode) {
     if ((signedIn && remaining === null) || busy || pendingGeneration.current || accountError || signedIn === null || frozen || empty || !enabled) return;
     setError('');
@@ -348,12 +439,15 @@ export function Studio() {
       return;
     }
 
+    if (challenge && !proof) return;
+    recovering.current = false;
     if (retryErrorCode) track('generation_retry', { errorCode: retryErrorCode });
     if (lastResult.current && lastResult.current !== signature) track('version_submit', { mode, size });
     lastSubmission.current = signature;
-    track('generate_submit', { mode, size, source: generationSource.current });
+    if (!challenge) track('generate_submit', { mode, size, source: generationSource.current });
     const intentId = crypto.randomUUID();
-    savePending({ intentId });
+    const started = Date.now();
+    savePending({ intentId, preview: signedIn === false, started });
     setBusy(true);
     setStatus('Submitting your idea…');
 
@@ -362,7 +456,7 @@ export function Studio() {
       try {
         response = await fetch('/api/generate/', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...(challenge && proof ? { 'X-Starter-Check': proof } : {}) },
           body: JSON.stringify({
             intentId,
             ...(menuPoster ? { workflow: 'daily_specials' } : {}),
@@ -381,7 +475,14 @@ export function Studio() {
 
       const job = await response.json() as GenerationBody;
       if ((pendingGeneration.current as PendingGeneration | undefined)?.intentId !== intentId) return;
-      if (job.intentId || job.token) savePending({ intentId: job.intentId || intentId, token: job.token });
+      if (job.code === 'starter_check' && job.sitekey && job.binding) {
+        savePending();
+        setProof('');
+        setChallenge({ sitekey: job.sitekey, binding: job.binding, attempt: intentId });
+        return;
+      }
+      setChallenge(undefined); setProof('');
+      if (job.intentId || job.token) savePending({ intentId: job.intentId || intentId, token: job.token, preview: job.preview ?? !signedIn, started });
       if (!response.ok) {
         if (job.code !== 'generation_submit_uncertain' && job.code !== 'generation_poll_uncertain' && job.code !== 'generation_status_uncertain') savePending();
         throw new GenerationRequestError(job, 'Could not start generation.');
@@ -391,43 +492,18 @@ export function Studio() {
       }
       window.dispatchEvent(new Event('moss-account-change'));
 
-      let consecutivePollErrors = 0;
-      for (let attempt = 0; attempt < 150; attempt++) {
-        if (!alive.current) return;
-        await new Promise(resolve => setTimeout(resolve, 3000));
-        let poll: Response;
-        try {
-          poll = await fetchGenerationStatus(job.token || '');
-        } catch {
-          consecutivePollErrors++;
-          if (consecutivePollErrors < 3) continue;
-          throw new GenerationRequestError({ code: 'generation_poll_uncertain' }, 'This generation is still being checked. Avoid submitting it again immediately so you are not charged twice.');
-        }
-        const result = await poll.json() as GenerationBody;
-        if (!poll.ok) {
-          if (result.code === 'generation_poll_uncertain' && ++consecutivePollErrors < 3) continue;
-          throw new GenerationRequestError(result, 'Could not check your generation.');
-        }
-        consecutivePollErrors = 0;
-        if (result.status === 'COMPLETED') {
-          finish(result, Boolean(job.preview));
-          return;
-        }
-        if (result.status === 'FAILED') {
-          savePending();
-          window.dispatchEvent(new Event('moss-account-change'));
-          throw new GenerationRequestError(result, 'Generation failed.');
-        }
-        setStatus(result.status === 'IN_QUEUE' ? 'Your idea is in the queue…' : 'Bringing your idea to life…');
-      }
-      throw new GenerationRequestError({ code: 'generation_status_uncertain' }, 'This generation is still being checked. Avoid submitting it again immediately so you are not charged twice.');
+      await pollUntilReady(job.token || '', Boolean(job.preview), intentId);
     } catch (caught) {
       const generationError = caught instanceof GenerationRequestError
         ? caught
         : new GenerationRequestError({}, caught instanceof Error ? caught.message : 'Something went wrong. Please try again later.');
+      if (recovering.current) track('preview_recovery_failed');
       track('generate_fail', { mode, size, errorCode: generationError.code });
 
-      if (generationError.code === 'preview_limit') {
+      if (generationError.code === 'invalid_job' && signedIn === false) {
+        savePending();
+        showIssue({ kind: 'generic', code: 'invalid_job', message: 'This preview has expired or is unavailable. Allow first-party cookies to access previews in this browser.' });
+      } else if (generationError.code === 'preview_limit') {
         markPreviewUsed(true);
         setPreviewComplete(false);
       } else if (generationError.code === 'credits_exhausted' || generationError.code === 'starter_limit') {
@@ -458,20 +534,41 @@ export function Studio() {
     }
   }
 
-  async function checkPendingStatus() {
+  const resumePreview = useEffectEvent(() => {
+    if (!document.hidden && pendingGeneration.current?.preview && signedIn !== null && !busy) {
+      void checkPendingStatus(true);
+    }
+  });
+
+  useEffect(() => {
+    const resume = () => resumePreview();
+    resume();
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('pageshow', resume);
+    return () => {
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('pageshow', resume);
+    };
+  }, [signedIn]);
+
+  async function checkPendingStatus(automatic = false) {
     const pending = pendingGeneration.current;
-    if (!pending || busy) return;
-    track('uncertain_recheck_click', { errorCode: issue?.code || 'generation_status_uncertain' });
+    if (!pending || busy || checking.current) return;
+    checking.current = true;
+    recovering.current = !!pending.preview;
+    if (!automatic) track('uncertain_recheck_click', { errorCode: issue?.code || 'generation_status_uncertain' });
     setBusy(true);
     setStatus('Checking the original generation…');
     try {
       let token = pending.token;
       if (!token) {
-        const intentResponse = await fetch(`/api/generate/intent/?id=${encodeURIComponent(pending.intentId)}`);
+        const intentResponse = await fetch(`/api/generate/intent/?id=${encodeURIComponent(pending.intentId)}`, { signal: AbortSignal.timeout(15000) });
         const intent = await intentResponse.json() as { token?: string; outcome?: string; error?: string };
+        if (!alive.current || pendingGeneration.current?.intentId !== pending.intentId) return;
         if (intentResponse.status === 404) {
+          if (pending.preview) track('preview_recovery_failed');
           savePending();
-          setIssue({ kind: 'generic', code: 'generation_unavailable', message: 'This request did not reach the generation service. You can submit it again.' });
+          setIssue({ kind: 'generic', code: 'generation_unavailable', message: 'This request is unavailable in this browser or has expired.' });
           return;
         }
         if (!intentResponse.ok) throw new Error(intent.error || 'This generation could not be checked.');
@@ -484,19 +581,29 @@ export function Studio() {
       }
       const response = await fetchGenerationStatus(token);
       const result = await response.json() as GenerationBody;
+      if (!alive.current || pendingGeneration.current?.intentId !== pending.intentId) return;
       if (!response.ok) throw new GenerationRequestError(result, 'Could not check your generation.');
       if (result.status === 'COMPLETED') {
-        finish(result, signedIn === false);
+        finish(result, pending.preview ?? !signedIn);
         return;
       }
       if (result.status === 'FAILED') {
         savePending();
         throw new GenerationRequestError(result, 'Generation failed.');
       }
+      if (pending.preview) {
+        await pollUntilReady(token, true, pending.intentId);
+        return;
+      }
       setIssue({ kind: 'uncertain', code: 'generation_status_uncertain', message: 'The original generation is still running. Check it again shortly.' });
     } catch (caught) {
       const generationError = caught instanceof GenerationRequestError ? caught : new GenerationRequestError({}, caught instanceof Error ? caught.message : 'This generation could not be checked.');
-      if (generationError.creditRestored) {
+      if (!alive.current) return;
+      if (pending.preview) track('preview_recovery_failed');
+      if (pending.preview && generationError.code === 'invalid_job') {
+        savePending();
+        setIssue({ kind: 'generic', code: 'invalid_job', message: 'This preview has expired or is unavailable in this browser.' });
+      } else if (generationError.creditRestored) {
         if (signedIn === false) { markPreviewUsed(false); setPreviewComplete(false); }
         window.dispatchEvent(new Event('moss-account-change'));
         savePending();
@@ -505,7 +612,8 @@ export function Studio() {
         setIssue({ kind: 'uncertain', code: generationError.code, message: generationError.message });
       }
     } finally {
-      setBusy(false);
+      checking.current = false;
+      if (alive.current) setBusy(false);
     }
   }
 
@@ -593,6 +701,7 @@ export function Studio() {
         <fieldset className="size-options"><legend>Aspect ratio</legend>{Object.entries(sizes).map(([key, value]) => <button type="button" key={key} className={size === key ? 'selected' : ''} aria-pressed={size === key} disabled={signedIn === false && key !== 'square'} title={signedIn === false && key !== 'square' ? 'Sign in to unlock every canvas shape' : undefined} onClick={() => setSize(key as keyof typeof sizes)}><span className={`ratio-icon ${key}`}/><span>{value.label}<small>{value.ratio}</small></span>{size === key && <Check size={13}/>}</button>)}</fieldset>
         <button type="button" className="advanced" onClick={() => setAdvanced(!advanced)} aria-expanded={advanced}><SlidersHorizontal size={15}/> Advanced settings <span>{advanced ? '−' : '+'}</span></button>
         {advanced && <div className="advanced-content"><label htmlFor="seed">Seed <small>Leave blank for a new variation.</small></label><input id="seed" inputMode="numeric" placeholder="Random" value={seed} onChange={event => setSeed(event.target.value)}/><p>1 image · {steps} steps · CFG {guidanceScale} · {signedIn === false ? '1024 × 1024 px free preview' : `${sizes[size].width} × ${sizes[size].height} px`}</p>{localOnlyPreset && <p className="preset-boundary"><strong>Hosted settings applied where supported.</strong> Shift and SLG belong to local ComfyUI workflows and are not sent to the hosted API.</p>}</div>}
+        {challenge && <StarterCheck key={challenge.attempt} {...challenge} onToken={setProof}/>}
         {accountError ? <button className="generate" onClick={() => window.dispatchEvent(new Event('moss-account-change'))}>Retry balance check</button>
           : pending ? <button className="generate" disabled={busy} onClick={() => void checkPendingStatus()}>Check status</button>
           : frozen ? <p>Account paused. <Link href="/contact/">Contact support</Link></p>
@@ -603,7 +712,8 @@ export function Studio() {
           : waitingForPreview ? <button type="button" className="generate" disabled={delivery === 'loading'} onClick={() => {
               setError(''); setDelivery('loading'); setReload(n => n + 1);
             }}>{delivery === 'loading' ? 'Loading preview…' : 'Reload original image'}</button>
-          : previewExhausted && signedIn === false ? <div className="preview-signup-cta"><strong>Ready for more?</strong><span>Sign in by email for 3 starter images. No credit card required.</span><div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button><Link href="/pricing/">See pricing</Link></div></div> : <button type="button" className="generate" disabled={signedIn === null || (signedIn && remaining === null) || model === 'base' || busy || enabled !== true || (mode === 'text' ? prompt : layout).trim().length < 3} onClick={() => void generate()}>{busy ? <LoaderCircle className="spin" size={18}/> : <Sparkles size={18}/>} {model === 'base' ? 'Base requires local setup' : busy ? 'Creating your image…' : (mode === 'text' ? prompt : layout).trim().length < 3 ? 'Enter a prompt to generate' : signedIn === false && (mode === 'layout' || size !== 'square') ? 'Sign in to generate' : signedIn === false && prompt === examples[0]?.prompt ? 'Generate bilingual menu preview' : signedIn === false ? 'Generate free preview' : 'Generate image'}</button>}
+          : previewExhausted && signedIn === false ? <div className="preview-signup-cta"><strong>Ready for more?</strong><span>Sign in by email for 3 starter images. No credit card required.</span><div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button><Link href="/pricing/">See pricing</Link></div></div> : <button type="button" className="generate" disabled={!!challenge && !proof || signedIn === null || (signedIn && remaining === null) || model === 'base' || busy || enabled !== true || (mode === 'text' ? prompt : layout).trim().length < 3} onClick={() => void generate()}>{busy ? <LoaderCircle className="spin" size={18}/> : <Sparkles size={18}/>} {model === 'base' ? 'Base requires local setup' : busy ? 'Creating your image…' : (mode === 'text' ? prompt : layout).trim().length < 3 ? 'Enter a prompt to generate' : signedIn === false && (mode === 'layout' || size !== 'square') ? 'Sign in to generate' : signedIn === false && prompt === examples[0]?.prompt ? 'Generate bilingual menu preview' : signedIn === false ? 'Generate free preview' : 'Generate image'}</button>}
+        {busy && pendingGeneration.current?.preview && pendingGeneration.current.started && <p className="quota"><WaitTime started={pendingGeneration.current.started}/></p>}
         <div className="quota" role="status">{accountError ? 'Balance unavailable.' : model === 'base' ? 'Base is not sent to the hosted SFT endpoint.' : enabled === null ? 'Checking studio availability…' : enabled ? (signedIn === false ? (waitingForPreview ? 'Reloading the original does not use another preview.' : previewExhausted ? 'Free preview used · Sign in for 3 starter images' : '1 free 1024 × 1024 text preview · No sign-in required') : remaining === null ? 'Checking your image credits…' : remaining === 1 ? '1 credit left' : `${remaining} credits available`) : 'New generations are temporarily paused while the official provider connection is verified. Existing images remain available in your account.'}</div>
         {error && <p role="alert" className="error">{error}</p>}
       </div>
@@ -614,7 +724,7 @@ export function Studio() {
             onLoad={() => reportImage('image_loaded')} onError={() => reportImage('image_load_failed')}/> : <div className="empty-canvas example-canvas"><Image className="empty-preview-image" src={examples[0].src} alt="Example MOSS-Image output" fill sizes="(max-width: 760px) 100vw, 50vw" priority/><div className="empty-example-card"><span className="canvas-note">{menuPoster ? 'EXAMPLE OUTPUT · YOUR POSTER WILL APPEAR HERE' : 'REAL EXAMPLE OUTPUT'}</span><h2>{menuPoster ? <>Your specials,<br/><em>ready to share.</em></> : <>Start with a prompt<br/><em>that already works.</em></>}</h2><p>{menuPoster ? 'Your PrintableMenu dishes are loaded. Review the prompt and choose Generate to create your poster.' : prompt === examples[0].prompt ? 'This bilingual menu prompt is already filled in below. Edit it or generate the preview.' : 'Load this bilingual menu example, then make it your own.'}</p>{!menuPoster && <button type="button" onClick={() => applyExample(examples[0].id)}>{prompt === examples[0].prompt ? 'Loaded in prompt' : 'Use this example'}</button>}</div></div>}
           {busy && <div className="loading-overlay"><LoaderCircle className="spin"/><p>{status}</p></div>}
         </div>
-        {waitingForPreview && delivery === 'failed' && <p role="alert">Your preview could not load. Reload it on the same network within one hour of generation.</p>}
+        {waitingForPreview && delivery === 'failed' && <p role="alert">Your preview could not load. Reload it in this browser within one hour of generation.</p>}
         {image && signedIn && remaining !== null && <div className="quota">{remaining} {remaining === 1 ? 'credit' : 'credits'} available{offer && <> · <a href="#studio-action">Get more credits</a></>}</div>}
         <div className="preview-bottom"><span>{image ? `Seed ${resultSeed ?? 'random'}` : 'Use the example or write your own prompt.'}</span>{image ? <div className="result-actions"><a href={image} target="_blank" rel="noreferrer">Open image</a><button onClick={download} disabled={downloading}><ArrowDownToLine size={15}/> Download</button><button onClick={() => void copyCurrentPrompt()}>Copy prompt</button></div> : <span className="preview-mark">✳</span>}</div>
         {image && menuPoster && <p className="concept-note">Check all dishes and prices before sharing. <a href={menuReturnHref}>Edit your menu or make a printable PDF in PrintableMenu →</a></p>}

@@ -3,8 +3,10 @@ import { stateCall } from './state';
 const NextResponse = Response;
 import { FalSubmitError, submitImage } from './fal-submit';
 import { generationSchema, sizes, validateLayout } from '../lib/generation';
-import { acceptingGenerations, generationProvider, identity, signJob } from '../lib/server';
+import { acceptingGenerations, generationProvider, identity, signJob, signValue } from '../lib/server';
 import { randomBytes } from 'node:crypto';
+import { previewSession } from './preview-access';
+import { verifyStarter } from './starter-check';
 import { sessionAccount } from './account';
 import { printableMenuReferral } from './referral';
 export async function generate(request: Request, env: Env) {
@@ -37,18 +39,28 @@ export async function generate(request: Request, env: Env) {
   const { width, height } = preview ? { width: official ? 1024 : 512, height: official ? 1024 : 512 } : sizes[input.size];
   const reservationId = randomBytes(16).toString('hex');
   const intentId = input.intentId || crypto.randomUUID();
+  const guest = preview && official ? previewSession(request, env, true) : undefined;
+  const accessOwner = account?.id || guest?.id || owner;
+  const headers = new Headers({ 'Cache-Control': 'no-store' });
+  if (guest) headers.set('Set-Cookie', guest.cookie);
   let providerRequestId: string | undefined;
   try {
     const referral = printableMenuReferral(request, env);
-    const reservation = await stateCall<{ allowed: boolean; code?: string; remaining?: number; account?: unknown; providerRequestId?: string; outcome?: string }>(env, '/reserve', { owner, userId: account?.id, reservationId, intentId, pixels: width * height, referralVisitor: referral?.visitorHash, workflow: input.workflow });
+    const proof = request.headers.get('X-Starter-Check');
+    const starterVerified = !!(account && proof && await verifyStarter(proof, account.id, env));
+    const reservation = await stateCall<{ allowed: boolean; code?: string; remaining?: number; account?: unknown; providerRequestId?: string; outcome?: string }>(env, '/reserve', { owner, previewOwner: guest?.id, starterVerified, userId: account?.id, reservationId, intentId, pixels: width * height, referralVisitor: referral?.visitorHash, workflow: input.workflow });
     if (!reservation.allowed) {
+      if (reservation.code === 'starter_check' && account) {
+        return NextResponse.json({ code: 'starter_check', sitekey: env.TURNSTILE_SITE_KEY,
+          binding: signValue(account.id, 'starter-check', env) }, { status: 403 });
+      }
       if (reservation.code === 'duplicate_intent') {
         return NextResponse.json({
           intentId,
-          ...(reservation.providerRequestId ? { token: signJob(reservation.providerRequestId, account?.id || owner, env) } : {}),
+          ...(reservation.providerRequestId ? { token: signJob(reservation.providerRequestId, accessOwner, env) } : {}),
           code: 'generation_submit_uncertain', creditRestored: false,
           error: 'This generation request already exists. Check its status instead of submitting it again.',
-        }, { status: 409 });
+        }, { status: 409, headers });
       }
       const messages: Record<string, string> = {
         cooldown: 'Please wait 30 seconds between generations.',
@@ -80,14 +92,14 @@ export async function generate(request: Request, env: Env) {
       });
       providerRequestId = requestId;
       await env.GENERATION_QUEUE!.send({
-        intentId, reservationId, requestId, owner, userId: account?.id, preview,
+        intentId, reservationId, requestId, owner: guest?.id || owner, userId: account?.id, preview,
         prompt: input.prompt, mode: input.mode, size: input.size, width, height,
         seed: input.seed, steps: input.steps ?? 50, guidanceScale: input.guidanceScale ?? 3,
       });
       providerRequestId = requestId;
       const updated = reservation.account as { starterCredits?: number; subscriptionCredits?: number; packCredits?: number } | undefined;
       const remaining = updated ? (updated.starterCredits || 0) + (updated.subscriptionCredits || 0) + (updated.packCredits || 0) : reservation.remaining;
-      return NextResponse.json({ intentId, token: signJob(requestId, account?.id || owner, env), remaining, account: reservation.account, preview }, { status: 202, headers: { 'Cache-Control': 'no-store' } });
+      return NextResponse.json({ intentId, token: signJob(requestId, accessOwner, env), remaining, account: reservation.account, preview }, { status: 202, headers });
     }
     const result = await submitImage(env.FAL_KEY!, {
       prompt: input.prompt,
@@ -108,17 +120,17 @@ export async function generate(request: Request, env: Env) {
     console.info(JSON.stringify({ event: 'generation_submitted', requestId: result.request_id, pixels: width * height }));
     const updated = reservation.account as { starterCredits?: number; subscriptionCredits?: number; packCredits?: number } | undefined;
     const remaining = updated ? (updated.starterCredits || 0) + (updated.subscriptionCredits || 0) + (updated.packCredits || 0) : reservation.remaining;
-    return NextResponse.json({ intentId, token: signJob(result.request_id, account?.id || owner, env), remaining, account: reservation.account, preview }, { status: 202, headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ intentId, token: signJob(result.request_id, accessOwner, env), remaining, account: reservation.account, preview }, { status: 202, headers });
   } catch (error) {
     if (providerRequestId || (error instanceof FalSubmitError && error.uncertain)) {
       await stateCall(env, '/intent/uncertain', { intentId, requestId: providerRequestId, reason: providerRequestId ? 'link_uncertain' : 'submit_uncertain' }).catch(() => undefined);
       console.error(JSON.stringify({ event: 'generation_submit_uncertain', intentId }));
       return NextResponse.json({
         intentId,
-        ...(providerRequestId ? { token: signJob(providerRequestId, account?.id || owner, env) } : {}),
+        ...(providerRequestId ? { token: signJob(providerRequestId, accessOwner, env) } : {}),
         code: 'generation_submit_uncertain', creditRestored: false,
         error: 'The provider may have received this request. Check this generation again before submitting another one.',
-      }, { status: 502 });
+      }, { status: 502, headers });
     }
     if (account) await stateCall(env, '/job/refund', { reservationId }).catch(() => undefined);
     else if (preview) await stateCall(env, '/preview/refund', { reservationId }).catch(() => undefined);
