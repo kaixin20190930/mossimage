@@ -8,6 +8,8 @@ import { ArrowDownToLine, Check, LoaderCircle, RotateCcw, SlidersHorizontal, Spa
 import { layoutExample, sizes, validateLayout } from '@/lib/generation';
 import { featuredImageById, featuredImages, type FeaturedImage } from '@/lib/featured-images';
 import { readAccount, pendingCheckout, selectPlan } from '@/lib/purchase';
+import { layoutJSON, clearPoster, readPoster, storePoster, core, edition, type Draft, type Origin, type Poster, type SeriesTags } from '@/lib/series';
+import { paidPlans } from '@/lib/plans';
 import { track } from '@/lib/analytics';
 import { menuPosterReturn, readMenuPoster } from '@/lib/menu-poster';
 
@@ -39,7 +41,7 @@ type GenerationBody = {
   preview?: boolean;
 };
 
-type PendingGeneration = { intentId: string; token?: string; preview?: boolean; started?: number };
+type PendingGeneration = { intentId: string; series?:boolean; owner?:string; token?: string; preview?: boolean; started?: number };
 const previewKey = 'moss-pending-preview';
 const previewLifetime = 3600000;
 
@@ -71,13 +73,31 @@ class GenerationRequestError extends Error {
   }
 }
 
-export function Studio() {
+type Editor = {
+  output:string; poster?:Poster; previous?:Draft['previous']; origin:Origin; invalid:string;
+  reset:()=>void; restore:(draft:Draft)=>void; edit:()=>void; setLocked:(value:boolean)=>void;
+  next:(poster:Poster, previous:[string,string])=>void;
+};
+const pack = paidPlans.find(plan=>plan.id==='pack')!;
+type Snapshot = { text:string; poster?:Poster; tags?:SeriesTags; size:keyof typeof sizes; seed:string };
+
+export function Studio({editor}:{editor?:Editor} = {}) {
+  const snapshot = useRef<Snapshot | undefined>(undefined);
+  const signInRequested = useRef(false);
+  const restored = useRef(false);
+  const [notice,setNotice] = useState('');
+  const recoveredImage=useRef('');
+  const [buying,setBuying] = useState(false);
+  const tags:SeriesTags|undefined = editor?.poster ? {
+    origin:editor.origin,edition:edition(editor.poster,editor.previous),example:'night-jazz-v1'
+  } : undefined;
   const [model, setModel] = useState<'sft' | 'base'>('sft');
-  const [mode, setMode] = useState<'text' | 'layout'>('text');
+  const [mode, setMode] = useState<'text' | 'layout'>(editor?'layout':'text');
   const [prompt, setPrompt] = useState(examples[0]?.prompt || '');
-  const [layout, setLayout] = useState(layoutExample);
+  const [rawLayout, setLayout] = useState(layoutExample);
+  const layout = editor?.output ?? rawLayout;
   const [size, setSize] = useState<keyof typeof sizes>('square');
-  const [seed, setSeed] = useState(examples[0] ? String(examples[0].seed) : '');
+  const [seed, setSeed] = useState(editor ? '91452' : examples[0] ? String(examples[0].seed) : '');
   const [guidanceScale, setGuidanceScale] = useState(3);
   const [steps, setSteps] = useState(50);
   const [localOnlyPreset, setLocalOnlyPreset] = useState(false);
@@ -99,7 +119,7 @@ export function Studio() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [issue, setIssue] = useState<GenerationIssue>();
-  const [output, setOutput] = useState<{ image: string; intentId: string }>();
+  const [output, setOutput] = useState<{ image: string; intentId: string; submitted?:Snapshot }>();
   const [delivery, setDelivery] = useState<'loading' | 'failed' | 'ready'>('ready');
   const [reload, setReload] = useState(0);
   const image = output?.image || '';
@@ -107,7 +127,7 @@ export function Studio() {
   const [resultSeed, setResultSeed] = useState<number>();
   const [remaining, setRemaining] = useState<number | null>(null);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
-  const waitingForPreview = signedIn === false && !!image && delivery !== 'ready';
+  const waitingForPreview = (!!editor || signedIn === false) && !!image && delivery !== 'ready';
   const [previewExhausted, setPreviewExhausted] = useState(false);
   const [previewComplete, setPreviewComplete] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -121,8 +141,8 @@ export function Studio() {
   const safetyBlocked = issue?.kind === 'refunded' && issue.code === 'generation_safety_refunded';
   const empty = signedIn && remaining === 0;
   const canOffer = !accountError && !frozen && enabled && !busy && !pending && paymentsEnabled && !confirming && model === 'sft';
-  const offer = canOffer && empty && !reserved;
-  const guestOffer = canOffer && !waitingForPreview && signedIn === false && previewExhausted;
+  const offer = canOffer && empty && !reserved && (!editor || (!issue && !waitingForPreview && !challenge && !error && !buying && !image));
+  const guestOffer = !editor && canOffer && !waitingForPreview && signedIn === false && previewExhausted;
   const signature = JSON.stringify([mode, mode === 'text' ? prompt : layout, seed, size, steps, guidanceScale]);
   const generationSource = useRef<'default' | 'example' | 'quick_start' | 'shared' | 'manual'>('default');
   const pendingGeneration = useRef<PendingGeneration | undefined>(undefined);
@@ -137,66 +157,122 @@ export function Studio() {
     else if (window.localStorage.getItem('moss-preview-day') === currentUtcDay()) window.localStorage.removeItem('moss-preview-day'); } catch { /* Memory only */ }
   }
 
+  const saveDraft = (intent?:string) => {
+    const owner=previousAccount.current;
+    if (!editor?.poster || !owner) return 0;
+    return storePoster({owner,origin:editor.origin,poster:editor.poster,previous:editor.previous,seed,size,intent});
+  };
+
+  const accountChanged = useEffectEvent((owner?:string)=>{
+    if (!editor) return;
+    if (previousAccount.current && previousAccount.current!==owner) {
+      clearPoster(); editor.reset(); setNotice(''); setBuying(false); setSeed('91452');setMode('layout');
+      snapshot.current=undefined;signInRequested.current=false;setDelivery('ready');
+    }
+    if (!restored.current) {
+      restored.current=true;
+      const pending=pendingGeneration.current;
+      const saved=readPoster(owner);
+      if (!saved && pending?.series && pending.owner!==owner) {
+        savePending();setIssue(undefined);
+      }
+      if (saved && ((saved.intent && saved.intent===pending?.intentId) || (!pending && !saved.intent && location.hash==='#resume'))) {
+        editor.restore(saved);setSeed(saved.seed);setSize(saved.size);
+        generationSource.current='manual';
+        setNotice('Your draft is back. Review it before generating.');
+        if (saved.intent && pending) {
+          snapshot.current={text:layoutJSON(saved.poster.fields,'',saved.poster),poster:saved.poster,seed:saved.seed,size:saved.size,
+            tags:{origin:saved.origin,edition:'recovery',example:'night-jazz-v1'}};
+        }
+        track('layout_return',{origin:saved.origin,example:'night-jazz-v1',edition:'recovery'});
+      } else if (location.hash==='#resume') setNotice('This draft is unavailable or expired. Your saved images are in your account.');
+    }
+    if (owner && signInRequested.current) {
+      signInRequested.current=false;setNotice('Signed in. Review your layout and confirm to use one credit.');
+      track('layout_return',tags);
+    }
+  });
+
+  useEffect(()=>{
+    if (!editor) return;
+    editor.setLocked(busy || !!pending || buying);
+  },[editor?.setLocked,busy,pending,signedIn,buying]);
+
+  useEffect(()=>{
+    if (!editor) return;
+    const cancel=()=>{if (signInRequested.current) {signInRequested.current=false;setError('');track('layout_cancel',tags);}};
+    const checkoutClosed=()=>setBuying(false);
+    window.addEventListener('moss-login-cancel',cancel);
+    window.addEventListener('pageshow',checkoutClosed);
+    window.addEventListener('moss-checkout-stop',checkoutClosed);
+    return ()=>{window.removeEventListener('pageshow',checkoutClosed);window.removeEventListener('moss-login-cancel',cancel);window.removeEventListener('moss-checkout-stop',checkoutClosed);};
+  },[editor,tags]);
+
   useEffect(() => {
     alive.current = true;
-    const params = new URLSearchParams(window.location.search);
-    const importedPoster = readMenuPoster(window.location.hash);
-    const cfgParam = Number(params.get('cfg'));
-    const stepsParam = Number(params.get('steps'));
-    if (Number.isFinite(cfgParam) && cfgParam >= 1 && cfgParam <= 6) setGuidanceScale(cfgParam);
-    if (Number.isInteger(stepsParam) && stepsParam >= 4 && stepsParam <= 50) setSteps(stepsParam);
-    // shift and SLG are local ComfyUI controls. The hosted fal.ai endpoint
-    // does not expose them, so shared links explain the boundary instead of
-    // silently pretending those values were applied.
-    setLocalOnlyPreset(params.has('shift') || params.has('slg'));
-    const verified = params.get('verified') === '1';
-    setVerifiedWelcome(verified);
-    if (verified) track('verified_landing_view');
-    if (params.has('verified')) {
-      params.delete('verified');
-      const query = params.toString();
-      window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
-    }
-    if (params.get('model') === 'base') setModel('base');
-    else if (params.get('model') === 'sft') setModel('sft');
-    const selected = featuredImageById(params.get('example'));
-    if (importedPoster) {
-      generationSource.current = 'shared';
-      setMenuPoster(true);
-      setMenuReturnHref(menuPosterReturn(window.location.hash));
-      setModel('sft');
-      setMode('text');
-      setPrompt(importedPoster);
-      setSize('square');
-      setSeed('');
-      setGuidanceScale(3);
-      setSteps(50);
-      requestAnimationFrame(() => document.getElementById('studio')?.scrollIntoView());
-    } else if (selected) {
+    if (!editor) {
+      const params = new URLSearchParams(window.location.search);
+      const importedPoster = readMenuPoster(window.location.hash);
+      const cfgParam = Number(params.get('cfg'));
+      const stepsParam = Number(params.get('steps'));
+      if (Number.isFinite(cfgParam) && cfgParam >= 1 && cfgParam <= 6) setGuidanceScale(cfgParam);
+      if (Number.isInteger(stepsParam) && stepsParam >= 4 && stepsParam <= 50) setSteps(stepsParam);
+      // shift and SLG are local ComfyUI controls. The hosted fal.ai endpoint
+      // does not expose them, so shared links explain the boundary instead of
+      // silently pretending those values were applied.
+      setLocalOnlyPreset(params.has('shift') || params.has('slg'));
+      const verified = params.get('verified') === '1';
+      setVerifiedWelcome(verified);
+      if (verified) track('verified_landing_view');
+      if (params.has('verified')) {
+        params.delete('verified');
+        const query = params.toString();
+        window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+      }
+      if (params.get('model') === 'base') setModel('base');
+      else if (params.get('model') === 'sft') setModel('sft');
+      const selected = featuredImageById(params.get('example'));
+      if (importedPoster) {
+        generationSource.current = 'shared';
+        setMenuPoster(true);
+        setMenuReturnHref(menuPosterReturn(window.location.hash));
+        setModel('sft');
+        setMode('text');
+        setPrompt(importedPoster);
+        setSize('square');
+        setSeed('');
+        setGuidanceScale(3);
+        setSteps(50);
+        requestAnimationFrame(() => document.getElementById('studio')?.scrollIntoView());
+      } else if (selected) {
+        generationSource.current = 'example';
+        setMode(selected.mode);
+        setSize(selected.size);
+        setSeed(String(selected.seed));
+        if (selected.mode === 'layout') setLayout(selected.prompt);
+        else setPrompt(selected.prompt);
+      } else if (params.get('prompt')) {
+        generationSource.current = 'shared';
+        setMode('text');
+        setPrompt(params.get('prompt') || '');
+      } else if (params.get('layout')) {
+        generationSource.current = 'shared';
+        setMode('layout');
+        setLayout(params.get('layout') || layoutExample);
+      } else if (params.get('mode') === 'layout') {
+        setMode('layout');
+      }
+      track('studio_view', { source: generationSource.current, ...(importedPoster ? { example: 'printablemenu-specials' } : {}) });
+    } else {
       generationSource.current = 'example';
-      setMode(selected.mode);
-      setSize(selected.size);
-      setSeed(String(selected.seed));
-      if (selected.mode === 'layout') setLayout(selected.prompt);
-      else setPrompt(selected.prompt);
-    } else if (params.get('prompt')) {
-      generationSource.current = 'shared';
-      setMode('text');
-      setPrompt(params.get('prompt') || '');
-    } else if (params.get('layout')) {
-      generationSource.current = 'shared';
-      setMode('layout');
-      setLayout(params.get('layout') || layoutExample);
-    } else if (params.get('mode') === 'layout') {
-      setMode('layout');
+      track('studio_view',{mode:'layout',source:'example'});
     }
-    track('studio_view', { source: generationSource.current, ...(importedPoster ? { example: 'printablemenu-specials' } : {}) });
     try {
-      const saved = JSON.parse(sessionStorage.getItem(pendingGenerationKey) || localStorage.getItem(previewKey) || 'null') as PendingGeneration | null;
+      const saved = JSON.parse(sessionStorage.getItem(pendingGenerationKey) || (editor ? null : localStorage.getItem(previewKey)) || 'null') as PendingGeneration | null;
       if (saved?.preview && (!saved.started || Date.now() - saved.started >= previewLifetime)) {
         sessionStorage.removeItem(pendingGenerationKey);
         localStorage.removeItem(previewKey);
-      } else if (saved?.intentId) {
+      } else if (saved?.intentId && !(editor && saved.preview)) {
         pendingGeneration.current = saved;
         setIssue({ kind: 'uncertain', code: 'generation_status_uncertain', message: 'A generation from this tab is still being checked.' });
       }
@@ -216,12 +292,13 @@ export function Studio() {
           setOutput(undefined); setPrompt(examples[0].prompt); setLayout(layoutExample);
           setGuidanceScale(3); setSteps(50); setStatus(''); setResultSeed(undefined); setAdvanced(false);
           generationSource.current = 'default';
-          setMode('text'); setSeed(''); setSize('square'); setVerifiedWelcome(false);
+          setMode(editor?'layout':'text'); setSeed(''); setSize('square'); setVerifiedWelcome(false);
           setChallenge(undefined); setProof('');
           if (!pendingGeneration.current?.preview) { setIssue(undefined); savePending(); }
           setError(''); setMenuPoster(false);
           lastResult.current = ''; lastSubmission.current = '';
         }
+        accountChanged(user?.id);
         previousAccount.current = user?.id ?? null;
         setAccountError(false);
         setEnabled(config.enabled === true);
@@ -246,7 +323,7 @@ export function Studio() {
         if (alive.current && current === sequence) setAccountError(true);
       }
     };
-    const welcome = () => { setVerifiedWelcome(true); track('verified_landing_view'); };
+    const welcome = () => { if (editor) return; setVerifiedWelcome(true); track('verified_landing_view'); };
     const visible = () => { if (!document.hidden) void refreshAccount(); };
     void refreshAccount();
     window.addEventListener('moss-welcome', welcome);
@@ -272,6 +349,7 @@ export function Studio() {
 
   function savePending(next?: PendingGeneration) {
     const previous = pendingGeneration.current;
+    if (editor && previous && !next) clearPoster();
     pendingGeneration.current = next;
     try {
       // A browser-bound cookie authorizes recovery. Never persist a guest token or prompt.
@@ -283,9 +361,10 @@ export function Studio() {
     } catch { /* Keep in memory */ }
   }
 
+  const visibleTags=useEffectEvent(()=>tags);
   useEffect(() => {
     const entry = offer ? 'empty' : guestOffer ? 'preview' : undefined;
-    const target = document.querySelector(entry ? '[data-offer]' : '#prompt');
+    const target = document.querySelector(entry ? '[data-offer]' : editor ? '#studio .controls' : '#prompt');
     const key = entry || 'studio';
     if (!target || seen.current.has(key) || !('IntersectionObserver' in window)) return;
     let timer: number | undefined;
@@ -294,8 +373,8 @@ export function Studio() {
       clearTimeout(timer);
       if (visible && !document.hidden && !seen.current.has(key)) timer = window.setTimeout(() => {
         seen.current.add(key);
-        if (entry) track('upgrade_impression', { entry });
-        else track('studio_visible', { source: generationSource.current });
+        if (entry) track('upgrade_impression', { entry,...visibleTags() });
+        else track('studio_visible', { source: generationSource.current,...visibleTags() });
       },1000);
     };
     const observer = new IntersectionObserver(rows => {
@@ -312,12 +391,16 @@ export function Studio() {
     const { intentId } = pendingGeneration.current;
     if (!alive.current) return;
     if (preview && recovering.current) track('preview_recovered');
-    track('generate_success', { mode, size, source: generationSource.current });
+    track('generate_success', { mode, size, source: generationSource.current,...snapshot.current?.tags });
     lastResult.current = lastSubmission.current;
     savePending();
     setIssue(undefined);
-    setDelivery(preview ? 'loading' : 'ready');
-    setOutput({ image: result.image || '', intentId });
+    setDelivery(preview || editor ? 'loading' : 'ready');
+    setOutput({ image: result.image || '', intentId, submitted:snapshot.current });
+    if (editor) {
+      clearPoster();setNotice('');
+      requestAnimationFrame(()=>document.getElementById('layout-result')?.scrollIntoView({block:'center'}));
+    }
     setResultSeed(result.seed);
     setStatus(preview ? 'Loading your preview…' : 'Your image is ready.');
     if (preview) { markPreviewUsed(true); setPreviewComplete(true); }
@@ -325,10 +408,18 @@ export function Studio() {
   }
 
   function reportImage(event: 'image_loaded' | 'image_load_failed') {
-    if (output && signedIn === false) setDelivery(event === 'image_loaded' ? 'ready' : 'failed');
-    if (!output || reportedImage.current === output.intentId) return;
+    if (output && (signedIn === false || editor)) setDelivery(event === 'image_loaded' ? 'ready' : 'failed');
+    if (!output) return;
+    if (reportedImage.current===output.intentId) {
+      if (editor && event==='image_loaded' && recoveredImage.current===output.intentId) {
+        track('layout_reloaded',output.submitted?.tags);
+        recoveredImage.current='';
+      }
+      return;
+    }
+    if (event==='image_load_failed') recoveredImage.current=output.intentId;
     reportedImage.current = output.intentId;
-    track(event, { intentId: output.intentId });
+    track(event, { intentId: output.intentId,...output.submitted?.tags });
   }
 
   function showIssue(next: GenerationIssue) {
@@ -418,11 +509,6 @@ export function Studio() {
       setError('MOSS-Image Base is available through the local workflows below. This hosted studio generates with SFT.');
       return;
     }
-    if (signedIn === false && (mode === 'layout' || size !== 'square')) {
-      setError('Sign in to use JSON layout control and other canvas shapes.');
-      window.dispatchEvent(new Event('moss-open-account'));
-      return;
-    }
     const text = mode === 'text' ? prompt : layout;
     if (text.trim().length < 3) {
       setError('Add a few words about the image you have in mind.');
@@ -433,21 +519,39 @@ export function Studio() {
       return;
     }
     try {
+      if (editor?.invalid) throw new Error(editor.invalid);
       if (mode === 'layout') validateLayout(text, size);
     } catch (caught) {
+      if (editor) track('layout_invalid',tags);
       setError((caught as Error).message);
       return;
     }
 
+    if (editor && !challenge && !retryErrorCode) track('layout_render',{...tags,mode,size});
+    if (signedIn === false && (mode === 'layout' || size !== 'square')) {
+      if (editor) {
+        signInRequested.current=true;track('layout_login',tags);
+      }
+      setError('Sign in to use JSON layout control and other canvas shapes.');
+      window.dispatchEvent(new Event('moss-open-account'));
+      return;
+    }
     if (challenge && !proof) return;
+    const submittedTags=tags && (retryErrorCode || output?.submitted?.poster)
+      ? {...tags,edition:'revision' as const} : tags;
+    if (editor) generationSource.current=tags?.edition==='sample'?'example':'manual';
+    snapshot.current={text,poster:editor?.poster,tags:submittedTags,size,seed};
+    if (editor) setNotice('');
     recovering.current = false;
     if (retryErrorCode) track('generation_retry', { errorCode: retryErrorCode });
-    if (lastResult.current && lastResult.current !== signature) track('version_submit', { mode, size });
+    if (lastResult.current && lastResult.current !== signature) track('version_submit', { mode, size,...tags });
     lastSubmission.current = signature;
-    if (!challenge) track('generate_submit', { mode, size, source: generationSource.current });
+    if (!challenge) track('generate_submit', { mode, size, source: generationSource.current,...submittedTags });
     const intentId = crypto.randomUUID();
     const started = Date.now();
-    savePending({ intentId, preview: signedIn === false, started });
+    const binding=editor && previousAccount.current ? {series:true,owner:previousAccount.current} : {};
+    savePending({ intentId, preview: signedIn === false, started,...binding });
+    if (editor?.poster && !saveDraft(intentId)) setNotice('Keep this tab open until the image is ready. Draft storage is unavailable.');
     setBusy(true);
     setStatus('Submitting your idea…');
 
@@ -456,7 +560,7 @@ export function Studio() {
       try {
         response = await fetch('/api/generate/', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(challenge && proof ? { 'X-Starter-Check': proof } : {}) },
+          headers: { 'Content-Type': 'application/json', ...(editor && previousAccount.current ? {'X-Layout-Account':previousAccount.current} : {}), ...(challenge && proof ? { 'X-Starter-Check': proof } : {}) },
           body: JSON.stringify({
             intentId,
             ...(menuPoster ? { workflow: 'daily_specials' } : {}),
@@ -482,7 +586,7 @@ export function Studio() {
         return;
       }
       setChallenge(undefined); setProof('');
-      if (job.intentId || job.token) savePending({ intentId: job.intentId || intentId, token: job.token, preview: job.preview ?? !signedIn, started });
+      if (job.intentId || job.token) savePending({ intentId: job.intentId || intentId, token: job.token, preview: job.preview ?? !signedIn, started,...binding });
       if (!response.ok) {
         if (job.code !== 'generation_submit_uncertain' && job.code !== 'generation_poll_uncertain' && job.code !== 'generation_status_uncertain') savePending();
         throw new GenerationRequestError(job, 'Could not start generation.');
@@ -498,7 +602,7 @@ export function Studio() {
         ? caught
         : new GenerationRequestError({}, caught instanceof Error ? caught.message : 'Something went wrong. Please try again later.');
       if (recovering.current) track('preview_recovery_failed');
-      track('generate_fail', { mode, size, errorCode: generationError.code });
+      track('generate_fail', { mode, size, errorCode: generationError.code,...tags });
 
       if (generationError.code === 'invalid_job' && signedIn === false) {
         savePending();
@@ -510,6 +614,7 @@ export function Studio() {
         setRemaining(null);
         window.dispatchEvent(new Event('moss-account-change'));
       } else if (generationError.code === 'sign_in_required' || generationError.code === 'preview_requires_account') {
+        window.dispatchEvent(new Event('moss-account-change'));
         window.dispatchEvent(new Event('moss-open-account'));
         setError(generationError.message);
       } else if (generationError.creditRestored || generationError.code === 'generation_failed_refunded') {
@@ -618,22 +723,22 @@ export function Studio() {
   }
 
   async function download() {
-    track('download_click');
+    track('download_click',output?.submitted?.tags);
     setDownloading(true);
     try {
       setError('');
       const response = await fetch(image);
       if (!response.ok || (image.startsWith('/api/generate/preview/') && !response.headers.get('content-type')?.startsWith('image/png'))) throw new Error();
       const url = URL.createObjectURL(await response.blob());
-      track('download_fetched');
+      track('download_fetched',output?.submitted?.tags);
       const anchor = document.createElement('a');
       anchor.href = url;
       anchor.download = `moss-image-${resultSeed ?? Date.now()}.png`;
       anchor.click();
-      track('download_started');
+      track('download_started',output?.submitted?.tags);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
-      track('download_failed');
+      track('download_failed',output?.submitted?.tags);
       setError('Download could not complete. Use “Open image” to save from a new tab.');
     } finally {
       setDownloading(false);
@@ -641,12 +746,13 @@ export function Studio() {
   }
 
   async function copyCurrentPrompt() {
-    await navigator.clipboard.writeText(mode === 'text' ? prompt : layout);
+    await navigator.clipboard.writeText(output?.submitted?.text ?? (mode === 'text' ? prompt : layout));
   }
 
   function tryAnotherPrompt() {
     if (!pending) setIssue(undefined);
     setError('');
+    if (editor) {editor.edit();return;}
     document.getElementById('prompt')?.focus();
     document.getElementById('studio')?.scrollIntoView({ behavior: 'smooth' });
   }
@@ -674,15 +780,23 @@ export function Studio() {
   }
 
   function changeCanvasShape() {
+    if (editor) {editor.edit();return;}
     const order: Array<keyof typeof sizes> = ['square', 'portrait', 'landscape'];
     setSize(order[(order.indexOf(size) + 1) % order.length]);
     setIssue(undefined);
   }
 
   return <>
-    {verifiedWelcome && <><div className="verified-welcome" role="status"><div><strong>Your 3 starter credits are ready.</strong><span>Choose a tested starting point, then make it yours.</span></div><Link href="/gallery/">Browse examples</Link><button type="button" onClick={dismissWelcome}>Dismiss</button></div><section className="verified-quick-starts" aria-label="Quick start prompts"><span className="eyebrow">QUICK START</span><div>{quickStarts.map(example => <button type="button" key={example.id} onClick={() => { track('quick_start_select', { example: example.id }); applyExample(example.id, 'quick_start'); setVerifiedWelcome(false); }}><span><Image src={example.src} alt="" fill sizes="120px"/></span><strong>{example.title}</strong><small>{example.mode === 'layout' ? 'JSON layout' : 'Text prompt'}</small></button>)}</div></section></>}
+    {!editor && verifiedWelcome && <><div className="verified-welcome" role="status"><div><strong>Your 3 starter credits are ready.</strong><span>Choose a tested starting point, then make it yours.</span></div><Link href="/gallery/">Browse examples</Link><button type="button" onClick={dismissWelcome}>Dismiss</button></div><section className="verified-quick-starts" aria-label="Quick start prompts"><span className="eyebrow">QUICK START</span><div>{quickStarts.map(example => <button type="button" key={example.id} onClick={() => { track('quick_start_select', { example: example.id }); applyExample(example.id, 'quick_start'); setVerifiedWelcome(false); }}><span><Image src={example.src} alt="" fill sizes="120px"/></span><strong>{example.title}</strong><small>{example.mode === 'layout' ? 'JSON layout' : 'Text prompt'}</small></button>)}</div></section></>}
     <section id="studio" className="studio">
       <div className="controls">
+        {editor ? <div className="render-intro">
+          <strong>MOSS-Image SFT · 1 credit per render</strong>
+          <p>Each render redraws the artwork. Check the lettering and placement before sharing.</p>
+          {notice && <p role="status">{notice}</p>}
+          {editor.poster && signedIn && empty && offer && <small>Checkout keeps this draft in this tab for up to 15 minutes. Copy the JSON for longer storage.</small>}
+          {signedIn && <Link href="/account/#images">View saved images and prompts →</Link>}
+        </div> : <>
         <div className="panel-title"><span><Sparkles size={17}/> Your imagination, a little wilder.</span><span className="tiny-tag">MOSS-Image {model === 'sft' ? 'SFT' : 'Base'}</span></div>
         {menuPoster && <div className="base-model-notice" role="status"><strong>Your daily specials are ready to generate.</strong><p>Review the imported wording below, then generate your poster. Check every dish and price in the finished image before sharing.</p><a href={menuReturnHref}>Return to PrintableMenu →</a></div>}
         <fieldset className="model-selector">
@@ -698,46 +812,75 @@ export function Studio() {
         <label className="field-label" htmlFor="prompt">{mode === 'text' ? 'Describe your image' : 'Define your layout'}<span>Make it yours.</span></label>
         <div className="prompt-wrap"><textarea id="prompt" maxLength={4000} className={mode === 'layout' ? 'json-input' : ''} placeholder="A quiet little cabin, tucked into a moss-covered forest. Morning light, a little mist, a world of possibility…" value={mode === 'text' ? prompt : layout} onChange={event => { generationSource.current = 'manual'; if (mode === 'text') setPrompt(event.target.value); else setLayout(event.target.value); }}/><span className="char-count">{(mode === 'text' ? prompt : layout).length} / 4000</span></div>
         <div className="prompt-ideas"><span>Try an idea</span>{examples.map(example => <button type="button" key={example.id} onClick={() => applyExample(example.id)}>{example.title}</button>)}</div>
-        <fieldset className="size-options"><legend>Aspect ratio</legend>{Object.entries(sizes).map(([key, value]) => <button type="button" key={key} className={size === key ? 'selected' : ''} aria-pressed={size === key} disabled={signedIn === false && key !== 'square'} title={signedIn === false && key !== 'square' ? 'Sign in to unlock every canvas shape' : undefined} onClick={() => setSize(key as keyof typeof sizes)}><span className={`ratio-icon ${key}`}/><span>{value.label}<small>{value.ratio}</small></span>{size === key && <Check size={13}/>}</button>)}</fieldset>
+        </>}
+        <fieldset className="size-options"><legend>Aspect ratio</legend>{Object.entries(sizes).map(([key, value]) => <button type="button" key={key} className={size === key ? 'selected' : ''} aria-pressed={size === key} disabled={editor ? busy || pending || buying : signedIn === false && key !== 'square'} title={!editor && signedIn === false && key !== 'square' ? 'Sign in to unlock every canvas shape' : undefined} onClick={() => {
+          if (editor) {
+            try {validateLayout(editor.output,key as keyof typeof sizes);}
+            catch {track('layout_invalid',tags);setError('The boxes don’t fit this canvas. Adjust the coordinates or keep your current size.');return;}
+            setError('');
+          }
+          setSize(key as keyof typeof sizes);
+        }}><span className={`ratio-icon ${key}`}/><span>{value.label}<small>{value.ratio}</small></span>{size === key && <Check size={13}/>}</button>)}</fieldset>
         <button type="button" className="advanced" onClick={() => setAdvanced(!advanced)} aria-expanded={advanced}><SlidersHorizontal size={15}/> Advanced settings <span>{advanced ? '−' : '+'}</span></button>
-        {advanced && <div className="advanced-content"><label htmlFor="seed">Seed <small>Leave blank for a new variation.</small></label><input id="seed" inputMode="numeric" placeholder="Random" value={seed} onChange={event => setSeed(event.target.value)}/><p>1 image · {steps} steps · CFG {guidanceScale} · {signedIn === false ? '1024 × 1024 px free preview' : `${sizes[size].width} × ${sizes[size].height} px`}</p>{localOnlyPreset && <p className="preset-boundary"><strong>Hosted settings applied where supported.</strong> Shift and SLG belong to local ComfyUI workflows and are not sent to the hosted API.</p>}</div>}
+        {advanced && <div className="advanced-content"><label htmlFor="seed">Seed <small>Leave blank for a new variation.</small></label><input id="seed" disabled={!!editor && (busy || pending || buying)} inputMode="numeric" placeholder="Random" value={seed} onChange={event => setSeed(event.target.value)}/><p>1 image · {steps} steps · CFG {guidanceScale} · {signedIn === false ? '1024 × 1024 px free preview' : `${sizes[size].width} × ${sizes[size].height} px`}</p>{localOnlyPreset && <p className="preset-boundary"><strong>Hosted settings applied where supported.</strong> Shift and SLG belong to local ComfyUI workflows and are not sent to the hosted API.</p>}</div>}
         {challenge && <StarterCheck key={challenge.attempt} {...challenge} onToken={setProof}/>}
         {accountError ? <button className="generate" onClick={() => window.dispatchEvent(new Event('moss-account-change'))}>Retry balance check</button>
           : pending ? <button className="generate" disabled={busy} onClick={() => void checkPendingStatus()}>Check status</button>
           : frozen ? <p>Account paused. <Link href="/contact/">Contact support</Link></p>
+          : waitingForPreview && editor ? <button className="generate" disabled={delivery==='loading'} onClick={()=>{setDelivery('loading');setReload(n=>n+1);}}>{delivery==='loading'?'Loading artwork…':'Reload original image'}</button>
+          : editor && empty && !busy && (buying || issue || error || image) ? <p role="status">{buying?'Opening checkout…':image ? 'Your image is saved. Download it or prepare your next design.' : 'Check your balance before continuing.'} <Link href="/account/">Check account</Link></p>
           : empty && !busy && model === 'sft' ? offer ? <div className="upgrade-card" id="studio-action" data-offer="">
-            <button type="button" className="generate" onClick={() => selectPlan('pack','empty')}>Get 30 credits · $9.99 once</button>
-            <Link href="/pricing/" onClick={() => track('upgrade_pricing_click',{entry:'empty'})}>View plans</Link>
+            {editor?.poster && <p>Keep this layout for your {editor.previous?'next ':''}poster. One payment, no subscription. Credits never expire.</p>}
+            <button type="button" className="generate" disabled={!!editor?.invalid} onClick={() => {
+              if (editor?.poster) {
+                if (!saveDraft() && !window.confirm('This tab can’t save your draft. Cancel and copy the JSON first, or continue without a saved draft.')) return;
+                setBuying(true);
+              }
+              selectPlan('pack','empty',tags);
+            }}>Get {pack.amount.replace('images','credits')} · {pack.priceLabel} once</button>
+            <Link href="/pricing/" onClick={e=>{if (editor?.poster && !saveDraft() && !window.confirm('This tab can’t save your draft. Cancel and copy JSON first, or continue without a saved draft.')) {e.preventDefault();return;}track('upgrade_pricing_click',{entry:'empty',...tags});}}>View plans</Link>
+            {editor && <button onClick={editor.edit}>Return to editing</button>}
           </div> : <p role="status">{reserved ? 'A previous generation is under review.' : confirming ? 'Waiting for payment confirmation. Please do not pay twice.' : 'Purchases are paused.'} <Link href="/account/">Check account</Link></p>
           : waitingForPreview ? <button type="button" className="generate" disabled={delivery === 'loading'} onClick={() => {
               setError(''); setDelivery('loading'); setReload(n => n + 1);
             }}>{delivery === 'loading' ? 'Loading preview…' : 'Reload original image'}</button>
-          : previewExhausted && signedIn === false ? <div className="preview-signup-cta"><strong>Ready for more?</strong><span>Sign in by email for 3 starter images. No credit card required.</span><div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button><Link href="/pricing/">See pricing</Link></div></div> : <button type="button" className="generate" disabled={!!challenge && !proof || signedIn === null || (signedIn && remaining === null) || model === 'base' || busy || enabled !== true || (mode === 'text' ? prompt : layout).trim().length < 3} onClick={() => void generate()}>{busy ? <LoaderCircle className="spin" size={18}/> : <Sparkles size={18}/>} {model === 'base' ? 'Base requires local setup' : busy ? 'Creating your image…' : (mode === 'text' ? prompt : layout).trim().length < 3 ? 'Enter a prompt to generate' : signedIn === false && (mode === 'layout' || size !== 'square') ? 'Sign in to generate' : signedIn === false && prompt === examples[0]?.prompt ? 'Generate bilingual menu preview' : signedIn === false ? 'Generate free preview' : 'Generate image'}</button>}
+          : !editor && previewExhausted && signedIn === false ? <div className="preview-signup-cta"><strong>Ready for more?</strong><span>Sign in by email for 3 starter images. No credit card required.</span><div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button><Link href="/pricing/">See pricing</Link></div></div> : <button type="button" className="generate" disabled={!!editor?.invalid || !!challenge && !proof || signedIn === null || (signedIn && remaining === null) || model === 'base' || busy || enabled !== true || (mode === 'text' ? prompt : layout).trim().length < 3} onClick={() => void generate()}>{busy ? <LoaderCircle className="spin" size={18}/> : <Sparkles size={18}/>} {model === 'base' ? 'Base requires local setup' : busy ? 'Creating your image…' : (mode === 'text' ? prompt : layout).trim().length < 3 ? 'Enter a prompt to generate' : signedIn === false && (mode === 'layout' || size !== 'square') ? 'Sign in to generate' : editor ? 'Generate image · 1 credit' : signedIn === false && prompt === examples[0]?.prompt ? 'Generate bilingual menu preview' : signedIn === false ? 'Generate free preview' : 'Generate image'}</button>}
         {busy && pendingGeneration.current?.preview && pendingGeneration.current.started && <p className="quota"><WaitTime started={pendingGeneration.current.started}/></p>}
-        <div className="quota" role="status">{accountError ? 'Balance unavailable.' : model === 'base' ? 'Base is not sent to the hosted SFT endpoint.' : enabled === null ? 'Checking studio availability…' : enabled ? (signedIn === false ? (waitingForPreview ? 'Reloading the original does not use another preview.' : previewExhausted ? 'Free preview used · Sign in for 3 starter images' : '1 free 1024 × 1024 text preview · No sign-in required') : remaining === null ? 'Checking your image credits…' : remaining === 1 ? '1 credit left' : `${remaining} credits available`) : 'New generations are temporarily paused while the official provider connection is verified. Existing images remain available in your account.'}</div>
+        <div className="quota" role="status">{accountError ? 'Balance unavailable.' : model === 'base' ? 'Base is not sent to the hosted SFT endpoint.' : enabled === null ? 'Checking studio availability…' : enabled ? (editor && signedIn === false ? 'Free to edit and copy. Sign in to render. Eligible new accounts get 3 starter credits.' : signedIn === false ? (waitingForPreview ? 'Reloading the original does not use another preview.' : previewExhausted ? 'Free preview used · Sign in for 3 starter images' : '1 free 1024 × 1024 text preview · No sign-in required') : remaining === null ? 'Checking your image credits…' : remaining === 1 ? '1 credit left' : `${remaining} credits available`) : 'New generations are temporarily paused while the official provider connection is verified. Existing images remain available in your account.'}</div>
         {error && <p role="alert" className="error">{error}</p>}
       </div>
-      <div className="preview-panel">
-        <div className="preview-top"><span><span className={`status-dot ${busy ? 'pulsing' : ''}`}/>{busy ? 'CREATING' : 'YOUR CANVAS'}</span><span>{signedIn === false ? '1024 × 1024 PREVIEW' : `${sizes[size].width} × ${sizes[size].height}`}</span></div>
+      <div className="preview-panel" id={editor?'layout-result':undefined} hidden={!!editor && !image && !busy && !issue}>
+        <div className="preview-top"><span><span className={`status-dot ${busy ? 'pulsing' : ''}`}/>{busy ? 'CREATING' : 'YOUR CANVAS'}</span><span>{editor ? 'SFT · REVIEW BEFORE SHARING' : signedIn === false ? '1024 × 1024 PREVIEW' : `${sizes[size].width} × ${sizes[size].height}`}</span></div>
         <div className="canvas" aria-live="polite">
           {image ? <img key={output?.intentId + '-' + reload} src={image} alt="Your MOSS-Image generation"
-            onLoad={() => reportImage('image_loaded')} onError={() => reportImage('image_load_failed')}/> : <div className="empty-canvas example-canvas"><Image className="empty-preview-image" src={examples[0].src} alt="Example MOSS-Image output" fill sizes="(max-width: 760px) 100vw, 50vw" priority/><div className="empty-example-card"><span className="canvas-note">{menuPoster ? 'EXAMPLE OUTPUT · YOUR POSTER WILL APPEAR HERE' : 'REAL EXAMPLE OUTPUT'}</span><h2>{menuPoster ? <>Your specials,<br/><em>ready to share.</em></> : <>Start with a prompt<br/><em>that already works.</em></>}</h2><p>{menuPoster ? 'Your PrintableMenu dishes are loaded. Review the prompt and choose Generate to create your poster.' : prompt === examples[0].prompt ? 'This bilingual menu prompt is already filled in below. Edit it or generate the preview.' : 'Load this bilingual menu example, then make it your own.'}</p>{!menuPoster && <button type="button" onClick={() => applyExample(examples[0].id)}>{prompt === examples[0].prompt ? 'Loaded in prompt' : 'Use this example'}</button>}</div></div>}
+            onLoad={() => reportImage('image_loaded')} onError={() => reportImage('image_load_failed')}/> : editor ? <span>Check your layout before generating.</span> : <div className="empty-canvas example-canvas"><Image className="empty-preview-image" src={examples[0].src} alt="Example MOSS-Image output" fill sizes="(max-width: 760px) 100vw, 50vw" priority/><div className="empty-example-card"><span className="canvas-note">{menuPoster ? 'EXAMPLE OUTPUT · YOUR POSTER WILL APPEAR HERE' : 'REAL EXAMPLE OUTPUT'}</span><h2>{menuPoster ? <>Your specials,<br/><em>ready to share.</em></> : <>Start with a prompt<br/><em>that already works.</em></>}</h2><p>{menuPoster ? 'Your PrintableMenu dishes are loaded. Review the prompt and choose Generate to create your poster.' : prompt === examples[0].prompt ? 'This bilingual menu prompt is already filled in below. Edit it or generate the preview.' : 'Load this bilingual menu example, then make it your own.'}</p>{!menuPoster && <button type="button" onClick={() => applyExample(examples[0].id)}>{prompt === examples[0].prompt ? 'Loaded in prompt' : 'Use this example'}</button>}</div></div>}
           {busy && <div className="loading-overlay"><LoaderCircle className="spin"/><p>{status}</p></div>}
         </div>
-        {waitingForPreview && delivery === 'failed' && <p role="alert">Your preview could not load. Reload it in this browser within one hour of generation.</p>}
+        {waitingForPreview && delivery === 'failed' && <p role="alert">{editor?'Your image could not load. Retry the original or open your account.':'Your preview could not load. Reload it in this browser within one hour of generation.'}</p>}
         {image && signedIn && remaining !== null && <div className="quota">{remaining} {remaining === 1 ? 'credit' : 'credits'} available{offer && <> · <a href="#studio-action">Get more credits</a></>}</div>}
-        <div className="preview-bottom"><span>{image ? `Seed ${resultSeed ?? 'random'}` : 'Use the example or write your own prompt.'}</span>{image ? <div className="result-actions"><a href={image} target="_blank" rel="noreferrer">Open image</a><button onClick={download} disabled={downloading}><ArrowDownToLine size={15}/> Download</button><button onClick={() => void copyCurrentPrompt()}>Copy prompt</button></div> : <span className="preview-mark">✳</span>}</div>
+        <div className="preview-bottom"><span>{image ? `Seed ${resultSeed ?? 'random'}` : editor ? '' : 'Use the example or write your own prompt.'}</span>{image ? <div className="result-actions"><a href={image} onClick={()=>track('open_image',output?.submitted?.tags)} target="_blank"  rel="noreferrer">Open image</a><button onClick={download} disabled={downloading}><ArrowDownToLine size={15}/> Download</button><button disabled={!!editor && !output?.submitted} onClick={() => void copyCurrentPrompt()}>Copy prompt</button></div> : <span className="preview-mark">✳</span>}</div>
         {image && menuPoster && <p className="concept-note">Check all dishes and prices before sharing. <a href={menuReturnHref}>Edit your menu or make a printable PDF in PrintableMenu →</a></p>}
-        {image && !waitingForPreview && <div className="result-next"><span>What&apos;s next?</span><div><button type="button" onClick={tryAnotherPrompt}><RotateCcw size={15}/><strong>Make another version</strong><small>Return to your wording and refine it.</small></button><Link href="/json-layout/"><span className="code-icon">{'{ }'}</span><strong>Build a JSON layout</strong><small>Guide text and objects into regions.</small></Link><Link href="/account/#images"><span>▧</span><strong>Browse your images</strong><small>Return to saved work and prompts.</small></Link></div></div>}
+        {editor && image && delivery==='ready' && !busy && !pending && output?.submitted && <div className="series-followup">
+          <button onClick={tryAnotherPrompt}>Make another version</button>
+          {output.submitted.poster && <button className="generate" onClick={()=>{
+            const shot=output.submitted!;
+            track('layout_next',shot.tags);
+            editor.next(shot.poster!,core(shot.poster!));
+            setSeed(shot.seed);setSize(shot.size);
+            setError('');setIssue(undefined);setNotice('Your previous image is saved in My images.');
+            setOutput(undefined);
+          }}>Use this layout for the next show</button>}
+        </div>}
+        {!editor && image && !waitingForPreview && <div className="result-next"><span>What&apos;s next?</span><div><button type="button" onClick={tryAnotherPrompt}><RotateCcw size={15}/><strong>Make another version</strong><small>Return to your wording and refine it.</small></button><Link href="/json-layout/"><span className="code-icon">{'{ }'}</span><strong>Build a JSON layout</strong><small>Guide text and objects into regions.</small></Link><Link href="/account/#images"><span>▧</span><strong>Browse your images</strong><small>Return to saved work and prompts.</small></Link></div></div>}
         {previewComplete && !waitingForPreview && signedIn === false && <div className="preview-complete" role="status"><div><strong>Free preview complete.</strong><span>Download your preview within one hour. New accounts get 3 starter images and private generation history.</span></div><button type="button" onClick={() => window.dispatchEvent(new Event('moss-open-account'))}>Sign in free</button></div>}
-        {safetyBlocked ? <div className="generation-notice refunded" role="alert">
+        {editor && issue?.code==='daily_budget_exhausted' ? <p role="alert">The shared free budget is used up. Try again tomorrow.</p> : safetyBlocked ? <div className="generation-notice refunded" role="alert">
           <strong>This request was blocked by the safety checker.</strong>
           <p>{signedIn === false ? 'This preview did not count toward your daily limit.' : 'Your image credit has been restored.'} Please revise your prompt before generating again.</p>
-          <div><button type="button" onClick={tryAnotherPrompt}>Edit prompt</button></div>
+          <div><button type="button" onClick={tryAnotherPrompt}>{editor?'Edit layout':'Edit prompt'}</button></div>
         </div> : issue && <div className={`generation-notice ${issue.kind}`} role="alert">
           <strong>{issue.kind === 'refunded' ? 'This generation didn’t complete.' : issue.kind === 'uncertain' ? 'This generation is still being checked.' : 'Generation could not continue.'}</strong>
           <p>{issue.kind === 'refunded' ? (signedIn === false ? 'This preview did not count toward your daily limit. Adjust the prompt and try again.' : 'Your credit has been restored. Adjust your prompt or canvas shape and try again.') : issue.message}</p>
-          {issue.kind === 'refunded' && <div><button type="button" onClick={() => void generate(issue.code)}>Try again</button><button type="button" className="secondary" onClick={changeCanvasShape}>Change canvas shape</button></div>}
+          {issue.kind === 'refunded' && <div><button type="button" onClick={() => void generate(issue.code)}>Try again</button><button type="button" className="secondary" onClick={changeCanvasShape}>{editor?'Edit layout':'Change canvas shape'}</button></div>}
           {issue.kind === 'uncertain' && <button type="button" className="secondary" onClick={() => void checkPendingStatus()} disabled={busy}>Check status</button>}
         </div>}
         {guestOffer && <div className="upgrade-card" data-offer="">
@@ -747,11 +890,11 @@ export function Studio() {
         </div>}
       </div>
     </section>
-    <p className="studio-early-access">Want to work from an existing image? <Link href="/image-editing-early-access/">Join image-editing early access</Link>.</p>
+    {!editor && <><p className="studio-early-access">Want to work from an existing image? <Link href="/image-editing-early-access/">Join image-editing early access</Link>.</p>
     <section className="inspiration" id="inspiration">
       <div className="section-heading"><div><span className="eyebrow">MADE IN THIS STUDIO</span><h2>What you can build.</h2></div><Link href="/gallery/" className="text-link">View all 31 creations</Link></div>
       <div className="inspiration-grid">{examples.map(example => <button type="button" key={example.id} className="inspiration-card" onClick={() => applyExample(example.id)}><div className="art featured-art"><Image src={example.src} alt={example.alt} fill sizes="(max-width: 760px) 100vw, 33vw"/><span className="art-label">MOSS-IMAGE SFT OUTPUT</span><span className="use-prompt">Try this prompt</span></div><div className="card-caption"><span>{example.title}<small>{example.label === 'BILINGUAL TEXT' ? 'Chinese + English text' : example.label === 'JSON LAYOUT' ? 'JSON layout control' : 'Visual quality'}</small></span></div></button>)}</div>
       <p className="concept-note">Generated with MOSS-Image SFT in this studio. Select a card to try its prompt.</p>
-    </section>
+    </section></>}
   </>;
 }

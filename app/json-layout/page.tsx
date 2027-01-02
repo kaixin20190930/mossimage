@@ -1,3 +1,4 @@
+import { contentLastModified } from '@/lib/content-dates';
 import { defaultOpenGraphImage } from '@/lib/social-metadata';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -25,7 +26,7 @@ export default function JsonLayoutToolPage() {
     url: canonical,
     applicationCategory: 'DesignApplication',
     operatingSystem: 'Web',
-    dateModified: '2026-11-19',
+    dateModified: contentLastModified['json-layout'],
     isAccessibleForFree: true,
   };
 
@@ -34,7 +35,7 @@ export default function JsonLayoutToolPage() {
     <header className="article-header">
       <span className="eyebrow">INTERACTIVE LAYOUT TOOL</span>
       <h1>{page.heading}</h1>
-      <p>Choose a template or import an existing layout, then drag, resize, and edit text or object regions. The editor exports centered <code>yxyx</code> boxes for MOSS-Image; generated placement and lettering can still vary.</p>
+      <p>Place the headline and illustration, then reuse the layout for your next poster. Edit and copy for free. Sign in only when you’re ready to render.</p>
       <div className="related-links"><Link href="/guide/json-layout/">Read the bbox syntax guide</Link><Link href="/?mode=layout#studio">Open JSON mode in Studio</Link></div>
     </header>
     <section className="builder-section" aria-label="JSON layout editor"><JsonLayoutBuilder/></section>

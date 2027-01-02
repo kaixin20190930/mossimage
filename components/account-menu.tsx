@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { track, visitorId } from '@/lib/analytics';
 
 import { loadSelection, saveSelection, readAccount, rememberCheckout, pendingCheckout, type Selection } from '@/lib/purchase';
+import { clearPoster } from '@/lib/series';
 import { paidPlans } from '@/lib/plans';
 
 type Account = {
@@ -47,7 +48,9 @@ export function AccountMenu() {
   const accountId = useRef<string | undefined>(undefined);
   const revision = useRef(0);
 
-  const clear = useCallback(() => {
+  const clear = useCallback((reason?: 'checkout' | React.SyntheticEvent) => {
+    if (!accountId.current) window.dispatchEvent(new Event('moss-login-cancel'));
+    if (reason !== 'checkout') window.dispatchEvent(new Event('moss-checkout-stop'));
     saveSelection();
     active.current = undefined;
     attempt.current = '';
@@ -65,6 +68,7 @@ export function AccountMenu() {
       const current: AccountResponse = await readAccount();
       if (id !== revision.current) return;
       if (accountId.current && accountId.current !== current.account?.id) {
+        clearPoster();
         clear();
         rememberCheckout();
         try { sessionStorage.removeItem('moss-checkout-start'); } catch { /* Optional */ }
@@ -90,16 +94,17 @@ export function AccountMenu() {
     try {
       const response = await fetch('/api/billing/checkout/', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan, attempt: attempt.current, entry, accountId: current.account.id }),
+        body: JSON.stringify({ plan, attempt: attempt.current, entry, accountId: current.account.id,
+          ...(choice.tags?.edition==='next' ? { series:'next_show' } : {}) }),
       });
       const body = await response.json();
       if (!response.ok || !body.url) throw new Error(body.error || 'Checkout could not be opened.');
-      track('checkout_open', { plan, entry });
+      track('checkout_open', { plan, entry,...choice.tags });
       try { sessionStorage.setItem('moss-checkout-start', attempt.current); } catch { /* Optional */ }
-      clear();
+      clear('checkout');
       window.location.assign(body.url);
     } catch (error) {
-      track('checkout_failed', { plan, entry });
+      track('checkout_failed', { plan, entry,...choice.tags });
       setOpen(true);
       setMessage(error instanceof Error ? error.message : 'Check your connection and try again.');
     } finally {
@@ -259,6 +264,7 @@ export function AccountMenu() {
 
   async function signOut() {
     await fetch('/api/auth/logout/', { method: 'POST' });
+    clearPoster();
     clear();
     rememberCheckout();
     try { sessionStorage.removeItem('moss-checkout-start'); } catch { /* Optional */ }
@@ -327,7 +333,7 @@ export function AccountMenu() {
         </> : <>
           <span className="eyebrow">THREE IMAGES TO BEGIN</span>
           <h2 id="account-title">{selected ? 'Sign in to continue with ' + selected.name : 'Sign in to your studio'}</h2>
-          <p>Sign in by email. New accounts receive three starter images.</p>
+          <p>Sign in by email. Eligible new accounts receive three starter images.</p>
           {!sent ? <form onSubmit={request}>
             <label htmlFor="account-email">Email address</label>
             <input id="account-email" type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)}/>

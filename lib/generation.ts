@@ -23,10 +23,12 @@ export const layoutSchema = z.object({
   bbox_format: z.literal('yxyx'), bbox_coord_space: z.literal('abs_centralized'),
 });
 export function validateLayout(prompt: string, size: keyof typeof sizes) {
+  if (prompt.length > 4000) throw new Error('Shorten your layout to 4,000 characters or fewer.');
   let json: unknown;
   try { json = JSON.parse(prompt); } catch { throw new Error('Enter valid JSON before generating.'); }
   const parsed = layoutSchema.safeParse(json);
   if (!parsed.success) throw new Error('Layout needs summary.caption, items, bbox_format="yxyx" and bbox_coord_space="abs_centralized".');
+  if (!parsed.data.summary.caption.trim() || parsed.data.items.some(item => !item.caption.trim())) throw new Error('Describe the scene and every region.');
   const { width, height } = sizes[size];
   for (const item of parsed.data.items) {
     const [y1, x1, y2, x2] = item.bbox;

@@ -96,7 +96,8 @@ test('sitemap excludes private account routes',()=>{
  assert.ok(!urls.includes('https://mossimage.run/use-cases/menu/'));
  for(const entry of entries){
   const slug=entry.url.replace('https://mossimage.run/','').replace(/\/$/,'');
-  assert.match(String(entry.lastModified),/^2026-\d{2}-\d{2}$/,`${slug||'home'} needs an explicit content date`);
+  assert.match(String(entry.lastModified),/^20\d{2}-\d{2}-\d{2}$/,`${slug||'home'} needs an explicit content date`);
+  assert.equal(entry.lastModified,contentLastModified[slug]);
   assert.ok(contentLastModified[slug],`${slug||'home'} is missing from the content-date registry`);
  }
  assert.equal(contentLastModified.gallery,'2026-10-31');

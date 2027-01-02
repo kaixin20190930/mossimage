@@ -1,4 +1,5 @@
 'use client';
+import { clearPoster } from '@/lib/series';
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -79,6 +80,7 @@ export function AccountDashboard() {
     });
     const body = await response.json() as { deleted?: boolean; error?: string };
     if (response.ok && body.deleted) {
+      clearPoster();
       window.location.assign('/');
       return;
     }

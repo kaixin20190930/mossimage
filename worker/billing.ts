@@ -8,7 +8,7 @@ import { printableMenuReferral } from './referral';
 type Plan = 'pack' | 'monthly' | 'annual';
 const checkoutSchema = z.object({ plan: z.enum(['pack', 'monthly', 'annual']),
   attempt: z.string().uuid().optional(), entry: z.enum(['home','pricing','preview','empty']).optional(),
-  accountId: z.string().optional(),
+  accountId: z.string().optional(), series: z.literal('next_show').optional(),
 }).strict();
 
 const catalog: Record<Plan, { envKey: keyof Env; mode: 'payment' | 'subscription' }> = {
@@ -85,6 +85,7 @@ export async function createCheckout(request: Request, env: Env) {
   });
   if (input.attempt) form.set('metadata[checkout_attempt]',input.attempt);
   if (input.entry) form.set('metadata[entry]',input.entry);
+  if (input.entry==='empty' && input.plan==='pack' && input.series) form.set('metadata[series]',input.series);
   const referral = printableMenuReferral(request, env);
   if (referral) {
     form.set('metadata[referral_source]', 'printablemenu');
@@ -161,7 +162,10 @@ export async function stripeWebhook(request: Request, env: Env) {
       const plan = object.metadata?.plan as Plan | undefined;
       if (plan === 'pack' || plan === 'monthly' || plan === 'annual') {
         await stateCall(env, '/billing/receipt', {
-          sessionId: object.id, userId, plan, entry: object.metadata?.entry, attempt: object.metadata?.checkout_attempt,
+          sessionId: object.id, userId, plan, attempt: object.metadata?.checkout_attempt,
+          // Signed checkout origin only. Never use this tag to grant credits.
+          entry: plan==='pack' && object.metadata?.entry==='empty' && object.metadata.series==='next_show'
+            ? 'empty_next_show' : object.metadata?.entry,
           paymentId: stripeId(plan === 'pack' ? object.payment_intent : object.invoice),
           paidAt: (event.created || 0) * 1000,
         });

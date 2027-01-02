@@ -1,6 +1,8 @@
 'use client';
 
+import type { seriesEvents } from './series-events';
 export type FunnelEvent =
+  | typeof seriesEvents[number]
   | 'preview_recovered'
   | 'preview_recovery_failed'
   | 'studio_view'
@@ -56,8 +58,8 @@ export function visitorId() {
 }
 
 export function track(event: FunnelEvent, properties?: Record<string, string | number | boolean | null>) {
-  const payload = JSON.stringify({ event, visitorId: visitorId(), properties });
   try {
+    const payload = JSON.stringify({ event, visitorId: visitorId(), properties });
     if (navigator.sendBeacon) {
       const sent = navigator.sendBeacon('/api/analytics/', new Blob([payload], { type: 'application/json' }));
       if (sent) return;

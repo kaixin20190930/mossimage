@@ -1,3 +1,4 @@
+import { PosterEntry } from '@/components/poster-entry';
 import { defaultOpenGraphImage } from '@/lib/social-metadata';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -61,13 +62,14 @@ export default function JsonLayoutPage() {
       intro="Describe an image as structured data, give every text or object item an intended region, and open a validated example directly in the online studio."
       sections={sections}
       bottomLink={{ href: '/guide/', label: 'All guides' }}
-      publishedDate="October 23, 2026 · Updated November 19, 2026"
+      publishedDate="October 23, 2026 · Updated January 2, 2027"
     >
       <div className="prompt-guide-start">
         <div><strong>Want a faster starting point?</strong><span>Pick a template, replace its text, and export valid layout JSON.</span></div>
         <Link className="inline-action" href="/json-layout/">Open the JSON Layout Generator</Link>
       </div>
 
+      <PosterEntry from="guide"/>
       <section id="definition">
         <h2>What is a JSON image prompt?</h2>
         <p>A JSON image prompt describes an image as structured data instead of one sentence: a summary caption plus a list of items, each with a label, caption, and bounding box. MOSS-Image reads that structure as layout guidance, giving text and objects intended regions instead of relying only on spatial adjectives.</p>

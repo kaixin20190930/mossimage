@@ -5,7 +5,9 @@ import { previewSession } from './preview-access';
 import { identity, signValue } from '../lib/server';
 import { stateCall } from './state';
 
+import { seriesEvents,origins,versions } from '../lib/series-events';
 const events = [
+  ...seriesEvents,
   'preview_recovered', 'preview_recovery_failed',
   'studio_view',
   'generate_submit', 'generate_success', 'generate_fail',
@@ -28,10 +30,12 @@ const eventSchema = z.object({
     intentId: z.string().uuid().optional(),
     plan: z.enum(['pack', 'credit_pack', 'monthly', 'annual']).optional(),
     entry: z.enum(['home','pricing','preview','empty']).optional(),
+    origin: z.enum(origins).optional(),
+    edition: z.enum(versions).optional(),
     mode: z.enum(['text', 'layout']).optional(),
     size: z.enum(['square', 'portrait', 'landscape']).optional(),
     errorCode: z.enum([
-      'credits_exhausted', 'starter_limit', 'generation_failed_refunded',
+      'credits_exhausted', 'starter_limit', 'starter_check', 'generation_failed_refunded',
       'generation_provider_failed_refunded', 'generation_safety_refunded',
       'generation_no_image_refunded', 'generation_status_uncertain',
       'generation_submit_uncertain', 'generation_poll_uncertain',

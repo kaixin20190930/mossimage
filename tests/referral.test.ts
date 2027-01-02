@@ -69,6 +69,13 @@ test('PrintableMenu arrival → generation outcome → signed paid Stripe webhoo
     assert.equal(checkoutForm?.get('metadata[entry]'),'pricing');
     assert.equal(checkoutForm?.get('metadata[referral_source]'), 'printablemenu');
     assert.equal(checkoutForm?.get('metadata[referral_visitor]'), referral.visitorHash);
+    const nextShow = await mf.dispatchFetch('https://mossimage.run/api/billing/checkout/', {
+      method:'POST', headers:{origin:'https://mossimage.run',cookie:'moss_session='+token},
+      body:JSON.stringify({plan:'pack',entry:'empty',series:'next_show',accountId:userId,attempt:crypto.randomUUID()})
+    });
+    assert.equal(nextShow.status,200);
+    assert.equal(checkoutForm?.get('metadata[series]'),'next_show');
+    assert.equal(checkoutForm?.get('metadata[entry]'),'empty');
     const old = `${referralId}.${Date.now() - 8 * 86400000}`;
     for (const invalid of [referralCookie + 'tampered', `moss_printablemenu=${old}.${sign(old, 'printablemenu-referral')}`]) {
       const r = await mf.dispatchFetch('https://mossimage.run/api/billing/checkout/', { method: 'POST', headers: { origin: 'https://mossimage.run', 'content-type': 'application/json', cookie: `${invalid}; moss_session=${token}` }, body: JSON.stringify({ plan: 'pack' }) });
@@ -124,6 +131,13 @@ test('PrintableMenu arrival → generation outcome → signed paid Stripe webhoo
     const after=await state('/analytics/summary',{days:7});
     assert.equal(after.commerce.buyers,1);
     assert.equal(after.commerce.receipts.length,3);
+    const seriesOrder={id:'cs_series',payment_intent:'pi_series',payment_status:'paid',amount_total:999,currency:'usd',
+      metadata:{plan:'pack',user_id:userId,entry:'empty',series:'next_show'}};
+    for(const type of ['checkout.session.async_payment_succeeded','checkout.session.completed']){
+      assert.equal((await webhook({id:'evt_series_'+type,type,created:eventTime,data:{object:seriesOrder}})).status,200);
+    }
+    const byEntry=(await state('/analytics/summary',{days:7})).commerce.receipts;
+    assert.deepEqual(byEntry.find((r:{entry:string})=>r.entry==='empty_next_show'),{entry:'empty_next_show',plan:'pack',paid:1,granted:1,refunded:0});
     await state('/billing/receipt',{paymentId:'pi_wait',sessionId:'cs_wait',userId,plan:'pack',paidAt:eventTime*1000});
     assert.equal((await state('/session',{sessionHash:sign(token,'session'),includeBalanceStatus:true})).account.paymentPending,true);
     const blocked=await mf.dispatchFetch('https://mossimage.run/api/billing/checkout/',{method:'POST',headers:{origin:'https://mossimage.run',cookie},body:JSON.stringify({plan:'pack'})});

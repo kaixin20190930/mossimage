@@ -1,16 +1,17 @@
 'use client';
 
 import { paidPlans, type PaidPlanId } from './plans';
+import type { SeriesTags } from './series-events';
 import { track } from './analytics';
 
 export const entries = ['home', 'pricing', 'preview', 'empty'] as const;
-export type Selection = { plan: PaidPlanId; entry: typeof entries[number]; expires: number };
+export type Selection = { plan: PaidPlanId; entry: typeof entries[number]; expires: number; tags?:SeriesTags };
 const key = 'moss-selected-plan';
 
-export function selectPlan(plan: PaidPlanId, entry: Selection['entry']) {
-  track('plan_click', { plan, entry });
-  if (entry === 'empty' || entry === 'preview') track('upgrade_pack_click', { plan, entry });
-  window.dispatchEvent(new CustomEvent('moss-buy', { detail: { plan, entry, expires: Date.now() + 900000 } }));
+export function selectPlan(plan: PaidPlanId, entry: Selection['entry'], tags?:SeriesTags) {
+  track('plan_click', { plan, entry,...tags });
+  if (entry === 'empty' || entry === 'preview') track('upgrade_pack_click', { plan, entry,...tags });
+  window.dispatchEvent(new CustomEvent('moss-buy', { detail: { plan, entry, tags, expires: Date.now() + 900000 } }));
 }
 
 export function saveSelection(selection?: Selection) {

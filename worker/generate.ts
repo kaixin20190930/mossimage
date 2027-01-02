@@ -30,6 +30,8 @@ export async function generate(request: Request, env: Env) {
   let owner: string;
   try { owner = identity(request, env); } catch { return NextResponse.json({ error: 'Client address could not be verified.' }, { status: 503 }); }
   const account = env.AUTH_ENABLED === 'true' ? await sessionAccount(request, env) : null;
+  const layoutAccount = request.headers.get('X-Layout-Account');
+  if (layoutAccount && layoutAccount !== account?.id) return NextResponse.json({ code:'sign_in_required', error:'Account changed. Review your layout before trying again.' },{status:401});
   const preview = env.AUTH_ENABLED === 'true' && !account;
   if (preview && input.mode === 'layout') return NextResponse.json({ code: 'preview_requires_account', error: 'Sign in to use JSON layout control and full-size canvases.' }, { status: 401 });
   if (input.mode === 'layout') {

@@ -18,6 +18,7 @@ type Summary = {
     completed: number; failed: number; unresolved: number; checkoutOpens: number;
     payments: Array<{ currency: string; orders: number; gross: number; refunded: number; net: number }>;
   };
+  series?: { delivered:number; mature:number; repeated:number };
   totals: Metric[];
   daily: Array<Metric & { day: string }>;
   breakdowns: Array<Metric & { properties: Record<string, string> }>;
@@ -46,6 +47,17 @@ type Summary = {
 };
 
 const labels: Record<string, string> = {
+  layout_view: 'Poster demo visible',
+  layout_edit: 'Headline or illustration replaced',
+  layout_move: 'Poster region adjusted',
+  layout_render: 'Layout render requested',
+  layout_login: 'Layout sign-in required',
+  layout_return: 'Layout resumed',
+  layout_cancel: 'Layout sign-in cancelled',
+  layout_invalid: 'Layout validation failed',
+  layout_reloaded: 'Layout image reloaded after failure',
+  layout_next: 'Next show started',
+  open_image: 'Original opened',
   studio_view: 'Studio opened',
   generate_submit: 'Generation submitted',
   generate_success: 'Generation completed',
@@ -161,7 +173,7 @@ export function AnalyticsDashboard() {
         <h2>Verified initial purchases and starter grants</h2>
         <p>Signed payments since receipt tracking began. {data.commerce.buyers} distinct buyers in the order window. Returns alone confirm no payment.</p>
         {data.commerce.receipts.map(row => <p key={row.entry + row.plan} role={row.paid > row.granted ? 'alert' : undefined}>
-          {row.entry} · {row.plan} · {row.paid} paid · {row.granted} credited · {row.refunded || 0} fully refunded
+          {row.entry==='empty_next_show'?'Next show · out of credits':row.entry} · {row.plan} · {row.paid} paid · {row.granted} credited · {row.refunded || 0} fully refunded
           {row.paid > row.granted && ' · Check missing credits'}
         </p>)}
         {data.commerce.freeDispatchUTC.map(row => <p key={'calls'+row.day}>{row.day} UTC · {row.guest} guest calls · {row.starter} starter calls · {row.retries} retries included</p>)}
@@ -181,6 +193,15 @@ export function AnalyticsDashboard() {
         <div>{data.printableMenu.payments.map(row => <article key={row.currency}><span>{row.currency.toUpperCase()} · {row.orders} paid orders</span><strong>{(row.net / 100).toFixed(2)}</strong><small>Gross {(row.gross / 100).toFixed(2)} · refunds {(row.refunded / 100).toFixed(2)}</small></article>)}</div>
       </section>}
       <p className="analytics-note">Anonymous first-party events since {data.since}. “People” counts distinct browser IDs; no email, prompt, image, or IP is stored. Recovery and rendered-step metrics use the new definition only from {data.recoveryV2Since ? new Date(data.recoveryV2Since).toLocaleString() : 'the first new event'}; do not compare them directly with the legacy October funnel.</p>
+      {data.series && <section className="analytics-funnel">
+        <h2>Gig posters · 7-day reuse</h2>
+        <p className="analytics-note">First observed custom poster loads by browser in retained history. Counts explicit next shows with a changed headline or illustration. Sample fills, revisions and task recoveries are excluded. Shared devices and missing signals can affect counts. Payments are reported separately.</p>
+        <div>
+          <article><span>Custom poster loaded</span><strong>{data.series.delivered}</strong></article>
+          <article><span>Under 7 days</span><strong>{data.series.delivered-data.series.mature}</strong></article>
+          <article><span>Next theme loaded within 7 days</span><strong>{data.series.mature ? (100*data.series.repeated/data.series.mature).toFixed(1)+'%' : 'Pending'}</strong><small>{data.series.repeated} / {data.series.mature} mature browsers</small></article>
+        </div>
+      </section>}
       <div className="analytics-metrics">{Object.entries(labels).map(([event, label]) => {
         const metric = totals.get(event);
         return <article key={event}><span>{label}</span><strong>{metric?.events || 0}</strong><small>{metric?.visitors || 0} people</small></article>;

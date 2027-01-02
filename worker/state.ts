@@ -1,3 +1,4 @@
+import { seriesEvents } from '../lib/series-events';
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './env';
 
@@ -286,6 +287,7 @@ export class GenerationState extends DurableObject<Env> {
       }
       if (path === '/analytics/record') {
         const allowed = new Set([
+          ...seriesEvents,
           'generate_submit','generate_success','generate_fail','verify_email_sent','verify_success',
           'image_loaded','image_load_failed','preview_recovered','preview_recovery_failed',
           'pricing_view','plan_click','checkout_open',
@@ -319,6 +321,8 @@ export class GenerationState extends DurableObject<Env> {
           ...(typeof properties.size === 'string' ? { size: properties.size } : {}),
           ...(typeof properties.errorCode === 'string' ? { errorCode: properties.errorCode } : {}),
           ...(typeof properties.example === 'string' ? { example: properties.example } : {}),
+          ...(typeof properties.origin === 'string' ? { origin: properties.origin } : {}),
+          ...(typeof properties.edition === 'string' ? { edition: properties.edition } : {}),
           ...(typeof properties.source === 'string' ? { source: properties.source } : {}),
         });
         const day = new Date(now).toISOString().slice(0, 10);
@@ -395,6 +399,28 @@ export class GenerationState extends DurableObject<Env> {
           `SELECT event, dimension, SUM(count) AS events, COUNT(DISTINCT visitor_hash) AS visitors
            FROM analytics_events WHERE day >= ? AND dimension != '{}' GROUP BY event, dimension ORDER BY event, events DESC`, since,
         ).toArray().map(row => ({ ...row, properties: JSON.parse(row.dimension), dimension: undefined }));
+        // First observed custom delivery per browser in retained history.
+        // Daily aggregates only prove later loads whose first or last timestamp falls inside the window.
+        const series = this.ctx.storage.sql.exec(
+          `WITH loads AS (
+             SELECT visitor_hash,first_seen,last_seen,json_extract(dimension,'$.edition') AS edition
+             FROM analytics_events WHERE event IN ('image_loaded','layout_reloaded')
+               AND json_extract(dimension,'$.example')='night-jazz-v1'
+           ), firsts AS (
+             SELECT visitor_hash,MIN(first_seen) AS first_at FROM loads WHERE edition='custom'
+             GROUP BY visitor_hash HAVING MIN(first_seen)>=?
+           ), cohort AS (
+             SELECT f.visitor_hash, first_at, MAX(CASE WHEN
+               (l.first_seen>first_at AND l.first_seen<=first_at+604800000) OR
+               (l.last_seen>first_at AND l.last_seen<=first_at+604800000)
+               THEN 1 ELSE 0 END) AS again
+             FROM firsts f LEFT JOIN loads l ON l.visitor_hash=f.visitor_hash AND l.edition='next'
+             GROUP BY f.visitor_hash,first_at
+           )
+           SELECT COUNT(*) AS delivered, COUNT(*) FILTER (WHERE first_at<=?) AS mature,
+             COUNT(*) FILTER (WHERE first_at<=? AND again=1) AS repeated
+           FROM cohort`, Date.parse(since),now-604800000,now-604800000,
+        ).one();
         const generationFrequency = this.ctx.storage.sql.exec<{ bucket: string; visitors: number }>(
           `SELECT CASE WHEN generations = 1 THEN '1' WHEN generations BETWEEN 2 AND 3 THEN '2-3' ELSE '4+' END AS bucket,
                   COUNT(*) AS visitors
@@ -473,7 +499,7 @@ export class GenerationState extends DurableObject<Env> {
             starterDailyUTC: this.ctx.storage.sql.exec('SELECT day,observed,would_hold FROM starter_daily WHERE day>=? ORDER BY day DESC',since).toArray(),
           },
           days, since, generatedAt: new Date(now).toISOString(), totals, daily, breakdowns, printableMenu,
-          generationFrequency, generationOutcomes, generationReliability,
+          series, generationFrequency, generationOutcomes, generationReliability,
           recoveryV2Since: recoveryV2Since ? new Date(recoveryV2Since).toISOString() : null,
           dailySnapshots, gscDaily, gscTopQueries, gscSync,
           gscLastSync: gscSync.lastSuccessAt, gscInspections, gscSitemaps, editingInterest,

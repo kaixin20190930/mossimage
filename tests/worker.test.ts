@@ -403,6 +403,18 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
       assert.deepEqual(summary.totals.map((r:{event:string;events:number})=>[r.event,r.events]),[['image_load_failed',1],['image_loaded',1]]);
       assert.deepEqual(summary.breakdowns,[]);
     });
+    await t.test('poster reuse excludes immature browsers, revisions, and out-of-window loads',async()=>{
+      const call=ledger('poster-reuse');
+      const start=Date.parse('2027-01-02T12:00:00Z'), day=86400000;
+      const load=(browser:string,edition:string)=>call('/analytics/record',{event:'layout_reloaded',visitorHash:browser.repeat(64),properties:{origin:'guide',example:'night-jazz-v1',edition}});
+      await call('/test-clock',start);
+      await load('a','custom');await load('b','custom');
+      await call('/test-clock',start+day);
+      await load('a','next');await load('b','revision');
+      await call('/test-clock',start+8*day);
+      await load('b','next');await load('c','custom');
+      assert.deepEqual((await call('/analytics/summary',{days:14})).series,{delivered:3,mature:2,repeated:1});
+    });
     await t.test('poll lease, result cache and one-hour expiry',async()=>{
       const call=ledger('cache');const now=Date.now();await call('/test-clock',now);
       assert.deepEqual(await call('/poll',{requestId:'job'}),{acquired:true});
@@ -428,6 +440,8 @@ test('Workers + SQLite Durable Objects integration (no real provider calls)', as
       assert.equal((await send('https://mossimage.run',{...payload,event:'studio_view',properties:{source:'example'}})).status,204);
       assert.equal((await send('https://mossimage.run',{...payload,event:'quick_start_select',properties:{example:'bilingual-menu'}})).status,204);
       assert.equal((await send('https://mossimage.run',{...payload,event:'generation_error_view',properties:{errorCode:'generation_status_uncertain'}})).status,204);
+      assert.equal((await send('https://mossimage.run',{...payload,event:'layout_render',properties:{origin:'preset',edition:'next',example:'night-jazz-v1'}})).status,204);
+      assert.equal((await send('https://mossimage.run',{...payload,event:'layout_render',properties:{origin:'private title'}})).status,400);
       assert.equal((await send('https://foreign.invalid',payload)).status,403);
       assert.equal((await send('https://mossimage.run',{...payload,properties:{prompt:'private'}})).status,400);
       assert.equal((await mf.dispatchFetch('https://mossimage.run/api/analytics/summary/')).status,403);

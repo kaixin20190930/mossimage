@@ -1,3 +1,4 @@
+import { PosterEntry } from '@/components/poster-entry';
 import { defaultOpenGraphImage } from '@/lib/social-metadata';
 import type { Metadata } from 'next';
 import Image from 'next/image';
@@ -79,6 +80,7 @@ export default function PromptGuidePage() {
       bottomLink={{ href: '/guide/', label: 'All guides' }}
       publishedDate={`${publishedDate} · Updated ${modifiedLabel}`}
     >
+      <PosterEntry from="prompt"/>
       <section id="builder" className="builder-section">
         <PromptBuilder/>
       </section>

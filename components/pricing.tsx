@@ -3,12 +3,14 @@ import { useEffect,useState } from 'react';
 import Link from 'next/link';
 import { Check, Sparkles } from 'lucide-react';
 import { pricingPlans } from '@/lib/plans';
+import { readPoster } from '@/lib/series';
 import { track } from '@/lib/analytics';
 import { selectPlan, pendingCheckout, rememberCheckout, readAccount } from '@/lib/purchase';
 import { creditRestorePolicy } from '@/lib/generation-policy';
 
 export function Pricing({compact=false}:{compact?:boolean}){
   const [account,setAccount] = useState<{paymentsEnabled:boolean;account:{frozen?:boolean}|null}>();
+  const [resume,setResume]=useState(false);
   const [failed,setFailed] = useState(false);
   const [notice,setNotice] = useState('');
   const [pending,setPending] = useState(false);
@@ -35,6 +37,7 @@ export function Pricing({compact=false}:{compact?:boolean}){
         const data = await readAccount();
         if (!alive) return;
         setAccount(data);
+        if (compact) { const draft=readPoster(data.account?.id);setResume(!!draft && !draft.intent); }
         setFailed(false);
         setPending(Boolean(pendingCheckout() || data.account?.paymentPending));
         if (data.account?.checkoutGranted) setNotice('Payment confirmed. Your credits have been applied.');
@@ -50,6 +53,7 @@ export function Pricing({compact=false}:{compact?:boolean}){
     return () => { alive=false; timers.forEach(clearTimeout); window.removeEventListener('moss-account-change',refresh); window.removeEventListener('focus',refresh); };
   },[compact]);
   return <section className={`pricing-section ${compact?'compact':''}`} id="pricing"><div className="section-heading"><div><span className="eyebrow">SIMPLE, USEFUL CREDITS</span><h2>Choose how much room you need.</h2></div><span className="muted">{creditRestorePolicy}</span></div>
+    {resume && !failed && <div className="pricing-message"><Link href="/json-layout/#resume">Return to your poster draft →</Link> · Check your balance before generating.</div>}
     {(notice || pending || failed) && <div className="pricing-message" role="status">
       {failed ? 'Could not check your account.' : pending ? 'Waiting for payment confirmation. Please do not pay twice.' : notice}
       {' '}<Link href="/account/">Check account</Link>{' '}
